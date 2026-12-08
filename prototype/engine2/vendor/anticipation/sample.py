@@ -77,7 +77,25 @@ def instr_logits(logits, full_history):
     return logits
 
 
-def add_token(model, z, tokens, top_p, current_time, debug=False, guidance=None):
+class CachedDecoder:
+    """Reuse a KV cache only if the entire prior token prefix is unchanged."""
+    def __init__(self, model):
+        self.model = model
+        self.prefix = []
+        self.past = None
+
+    def logits(self, ids):
+        reuse = (self.past is not None and len(ids) > len(self.prefix)
+                 and ids[:len(self.prefix)] == self.prefix)
+        suffix = ids[len(self.prefix):] if reuse else ids
+        tensor = torch.tensor(suffix, dtype=torch.long, device=self.model.device).unsqueeze(0)
+        out = self.model(tensor, past_key_values=self.past if reuse else None, use_cache=True)
+        self.past = getattr(out, 'past_key_values', None)
+        self.prefix = list(ids)
+        return out.logits[0, -1].clone()
+
+
+def add_token(model, z, tokens, top_p, current_time, debug=False, guidance=None, decoder=None):
     assert len(tokens) % 3 == 0
 
     history = tokens.copy()
@@ -89,17 +107,21 @@ def add_token(model, z, tokens, top_p, current_time, debug=False, guidance=None)
     new_token = []
     with torch.no_grad():
         for i in range(3):
-            input_tokens = torch.tensor(z + history + new_token).unsqueeze(0).to(model.device)
-            logits = model(input_tokens).logits[0,-1]
+            ids = z + history + new_token
+            if decoder is None:
+                input_tokens = torch.tensor(ids).unsqueeze(0).to(model.device)
+                logits = model(input_tokens).logits[0,-1].clone()
+            else:
+                logits = decoder.logits(ids)
 
-            idx = input_tokens.shape[1]-1
+            idx = len(ids)-1
             logits = safe_logits(logits, idx)
             if i == 0:
                 logits = future_logits(logits, current_time - offset)
             elif i == 2:
                 logits = instr_logits(logits, tokens)
             if guidance is not None:
-                logits = guidance(logits, i, offset, new_token)
+                logits = guidance(logits, i, offset, new_token, tokens)
             logits = nucleus(logits, top_p)
 
             probs = F.softmax(logits, dim=-1)
@@ -115,7 +137,7 @@ def add_token(model, z, tokens, top_p, current_time, debug=False, guidance=None)
     return new_token
 
 
-def generate(model, start_time, end_time, inputs=None, controls=None, top_p=1.0, debug=False, delta=DELTA*TIME_RESOLUTION, max_events=512, guidance=None):
+def generate(model, start_time, end_time, inputs=None, controls=None, top_p=1.0, debug=False, delta=DELTA*TIME_RESOLUTION, max_events=512, guidance=None, use_cache=True):
     if inputs is None:
         inputs = []
 
@@ -153,6 +175,7 @@ def generate(model, start_time, end_time, inputs=None, controls=None, top_p=1.0,
         ops.print_tokens(tokens)
 
     current_time = ops.max_time(prompt, seconds=False)
+    decoder = CachedDecoder(model) if use_cache else None
     if debug:
         print('Current time:', current_time)
 
@@ -182,7 +205,7 @@ def generate(model, start_time, end_time, inputs=None, controls=None, top_p=1.0,
                     # nothing more to anticipate
                     anticipated_time = math.inf
 
-            new_token = add_token(model, z, tokens, top_p, max(start_time,current_time), guidance=guidance)
+            new_token = add_token(model, z, tokens, top_p, max(start_time,current_time), guidance=guidance, decoder=decoder)
             new_time = new_token[0] - TIME_OFFSET
             if new_time >= end_time:
                 break

@@ -79,3 +79,6 @@ python audition.py --backend midigpt --bars 4 --output auditions/midigpt
 今回のコードは追加したが、学習済みモデルのダウンロード・実機推論・音声試聴は未実施。既存のカメラ試作にはまだ結合しない。実時間速度、長期構成、テンポ制御、生成音楽の質は未検証。生成結果を実際に評価してから接続する。既存 v0.1 は比較用に保持する。
 
 参照・ライセンス: [THIRD_PARTY.md](THIRD_PARTY.md)。
+
+### Iteration 10 / validation status
+A prior real-checkpoint Linux CI generated 3 seconds of music in 172.47 seconds of CPU inference (34.60 seconds load), with 99 raw notes and 22 arranged notes. See [run 48143393604](https://github.com/Ozakinico/movato/actions/runs/48143393604). Current code adds exact-prefix KV caching (disable with `--no-cache`) and generation-time congestion controls. New performance measurements, Mac inference, MIDI-GPT gated checkpoint and auditory quality remain unverified. The old Phase 1 app remains unchanged.

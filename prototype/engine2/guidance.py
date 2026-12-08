@@ -10,9 +10,9 @@ from vendor.midigpt_controls import pitch_shape_weight, resolve_pitch_allow_set,
 def profile_spec(profile):
     return {
         "raw": None,
-        "calm": {"grid": "quarter", "grid_strength": .30, "duration": .55, "duration_strength": .25, "register": 64., "register_strength": .22},
-        "balanced": {"grid": "eighth", "grid_strength": .20, "duration": .32, "duration_strength": .12, "register": 66., "register_strength": .12},
-        "drive": {"grid": "sixteenth", "grid_strength": .48, "duration": .16, "duration_strength": .42, "register": 69., "register_strength": .18},
+        "calm": {"grid": "quarter", "grid_strength": .30, "duration": .55, "duration_strength": .25, "register": 64., "register_strength": .22, "polyphony": 3, "onsets": 3},
+        "balanced": {"grid": "eighth", "grid_strength": .20, "duration": .32, "duration_strength": .12, "register": 66., "register_strength": .12, "polyphony": 4, "onsets": 4},
+        "drive": {"grid": "sixteenth", "grid_strength": .48, "duration": .16, "duration_strength": .42, "register": 69., "register_strength": .18, "polyphony": 4, "onsets": 4},
     }[profile]
 
 
@@ -30,10 +30,10 @@ class SamplingGuidance:
             raise ValueError("invalid allowed programs")
         self.cache={}
 
-    def __call__(self, logits, slot, offset, prefix):
+    def __call__(self, logits, slot, offset, prefix, history=()):
         import torch
         from anticipation.config import TIME_RESOLUTION, MAX_TIME, MAX_DUR, MAX_INSTR, MAX_PITCH
-        from anticipation.vocab import TIME_OFFSET,DUR_OFFSET,NOTE_OFFSET
+        from anticipation.vocab import TIME_OFFSET,DUR_OFFSET,NOTE_OFFSET,REST
         if slot==0 and self.spec:
             grid={"unit":self.spec["grid"]}
             step=rhythm_grid_step_ticks(grid,round(TIME_RESOLUTION*60/self.bpm))
@@ -41,6 +41,14 @@ class SamplingGuidance:
             t=torch.arange(MAX_TIME,device=logits.device)+offset
             off=(t%step)!=0
             logits[TIME_OFFSET:TIME_OFFSET+MAX_TIME]+=off.to(logits.dtype)*math.log(1-self.spec["grid_strength"])
+            # Reject further pitched onsets at an already saturated onset.
+            if history:
+                last=max((t for t,d,n in zip(history[::3],history[1::3],history[2::3])
+                          if NOTE_OFFSET<=n<REST),default=-1)
+                count=sum(t==last and NOTE_OFFSET<=n<REST for t,d,n in zip(history[::3],history[1::3],history[2::3]))
+                rel=last-offset-TIME_OFFSET
+                if count>=self.spec["onsets"] and 0<=rel<MAX_TIME-1:
+                    logits[TIME_OFFSET+rel]=-math.inf
         elif slot==1 and self.spec:
             key=("duration",str(logits.device),logits.dtype)
             if key not in self.cache:
@@ -66,4 +74,13 @@ class SamplingGuidance:
                             weights.append(0.)
                 self.cache[key]=torch.tensor(weights,device=logits.device,dtype=logits.dtype)
             logits[NOTE_OFFSET:NOTE_OFFSET+MAX_INSTR*MAX_PITCH]+=self.cache[key]
+            if self.spec and prefix:
+                onset=prefix[0]+offset
+                active=[n for t,d,n in zip(history[::3],history[1::3],history[2::3])
+                        if NOTE_OFFSET<=n<REST and t<=onset<t+d-DUR_OFFSET]
+                for n in set(active):
+                    logits[n]=-math.inf
+                pitched=sum(n<NOTE_OFFSET+128*MAX_PITCH for n in active)
+                if pitched>=self.spec["polyphony"]:
+                    logits[NOTE_OFFSET:NOTE_OFFSET+128*MAX_PITCH]=-math.inf
         return logits

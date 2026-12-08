@@ -69,3 +69,8 @@
 - 試聴比較のたびに同じモデルを読み込む非効率を解消。compare.pyで同一seedの3種類を一括出力し、same-sourceモードで編曲効果だけも切り分ける。
 - MIDI/JSON/WAV出力を共通化。一定のSoundFontゲインでWAVを比較し、PCM16のpeak・RMS・クリッピング率を記録する。音量を個別に正規化して差を消さない。
 - 音声レンダリング失敗時もMIDI/JSONを保存する。追加2テスト。
+
+### 10. Real inference review: cache and density controls
+- The actual pinned Stanford model completed the Linux smoke test ([run 48143393604](https://github.com/Ozakinico/movato/actions/runs/48143393604)): 3 seconds of music, 172.47 seconds CPU generation, 34.60 seconds load, 99 raw notes -> 22 arranged notes. This was a real checkpoint, not a heuristic substitute.
+- Review: generation is not realtime-ready, and removing that many notes after sampling suggests controlling congestion inside decoding instead. Added exact-prefix KV reuse with invalidation on history rebase, optional --no-cache, active duplicate/pitched-polyphony and onset limits for non-raw profiles, and four optional torch tests. These are hypotheses, not yet listening-validated improvements.
+- The tenth pass includes code and a static review; a new model smoke and regression run must establish its measured latency and output quality. Prior nine passes and successful prior inference are recorded separately; ten auditory evaluations were not performed.

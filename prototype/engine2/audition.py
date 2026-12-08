@@ -23,6 +23,7 @@ def main():
     p.add_argument("--scale",help="optional MIDI-GPT scale preset, Anticipatory only")
     p.add_argument("--root",type=int,default=0,help="scale root pitch class")
     p.add_argument("--offline",action="store_true")
+    p.add_argument("--no-cache",action="store_true",help="disable transformer KV cache for comparison")
     p.add_argument("--checkpoint",type=Path)
     p.add_argument("--tracks",type=int,nargs="+",default=[0,32,48],help="1–4 generated MIDI-GPT GM programs")
     p.add_argument("--locked-midi",type=Path)
@@ -57,7 +58,7 @@ def main():
         model=Anticipatory(a.device,a.revision,a.offline)
         loaded=time.monotonic()
         mask={"scale":a.scale,"root":a.root} if a.scale else None
-        raw=model.generate(a.seconds,a.seed,locked,max_events=a.max_events,profile=a.profile,bpm=a.bpm,programs=a.programs,pitch_mask=mask)
+        raw=model.generate(a.seconds,a.seed,locked,max_events=a.max_events,profile=a.profile,bpm=a.bpm,programs=a.programs,pitch_mask=mask,use_cache=not a.no_cache)
         identity=MODEL
         if a.backend=="hybrid":
             # Use an actual model-generated pitched voice as the fixed score context.
@@ -86,7 +87,7 @@ def main():
         identity=str(a.checkpoint or "expressive_medium")
     elapsed=time.monotonic()-loaded
     revision=getattr(model,"revision",None) if a.backend in ("anticipation","hybrid") else None
-    metadata={"backend":a.backend,"model":identity,"revision":revision,"seed":a.seed,"max_events":a.max_events,"programs":a.programs,"tracks":a.tracks,"scale":a.scale,"root":a.root,"load_seconds":loaded-start,"generation_seconds":elapsed}
+    metadata={"backend":a.backend,"model":identity,"revision":revision,"seed":a.seed,"max_events":a.max_events,"kv_cache":not a.no_cache,"programs":a.programs,"tracks":a.tracks,"scale":a.scale,"root":a.root,"load_seconds":loaded-start,"generation_seconds":elapsed}
     log=save_take(a.output,raw,locked,a.bpm,a.profile,a.swing,metadata,a.soundfont)
     print(json.dumps({k:v for k,v in log.items() if k!="notes"},indent=2))
     print("MIDI and JSON:",a.output)

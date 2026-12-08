@@ -82,3 +82,5 @@
 - [ ] 商標、第三者ライセンス、配布方針を確定
 
 MVPの優先事項は直接演奏の反応性と、人間の指示を保持する補完である。研究に関係しない拡張で評価期間を圧迫しない。Phaseの番号は実装順の目安であり、必要なら並行する。
+
+- Iteration 10: actual Anticipatory checkpoint inference confirmed on Linux CI. KV-cache and generation-time congestion controls added for follow-up measurement. Mac inference, WAV listening comparison and real-time gesture integration remain open.
