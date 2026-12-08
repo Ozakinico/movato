@@ -92,9 +92,9 @@ class Planner:
         if self.pending==req:
             self.pending=None
 
-    def direct_hit(self,now,pitch,velocity):
+    def direct_hit(self,now,pitch,velocity,program=128,duration=.12):
         if self.current is not None:
-            self.direct.append(Event(now,.12,pitch,128,velocity,True))
+            self.direct.append(Event(now,duration,pitch,program,velocity,True))
             self.direct=self.direct[-256:]
 
     def due(self,now,lookahead=.10):

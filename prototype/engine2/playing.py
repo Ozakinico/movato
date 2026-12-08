@@ -67,7 +67,7 @@ def _fit(note,patch):
     return replace(note,pitch=min(candidates,key=lambda p:(abs(p-note.pitch),p)))
 
 
-def plan_playing(notes,intent,patches=None):
+def plan_playing(notes,intent,patches=None,*,approximate=True,fit=True):
     """One note/one articulation, no doubled layers. SF2 approximates short styles.
     Polyphonic onset groups select one common style; renderer defers changes while
     another note is sounding. Never infer a real legato transition from SF2.
@@ -75,7 +75,10 @@ def plan_playing(notes,intent,patches=None):
     patches=patches or {}
     by_program=defaultdict(list)
     for n in notes:
-        n=_fit(n,patches.get(n.program))
+        candidate=_fit(n,patches.get(n.program))
+        if not fit and candidate!=n:
+            raise ValueError('exact playback requires all pitches in the declared playable range')
+        n=candidate
         if n is not None:
             by_program[n.program].append(n)
     result=[]
@@ -98,10 +101,10 @@ def plan_playing(notes,intent,patches=None):
             if len(chord)>1 and style=="legato":
                 style="sustain" if "sustain" in available else default
             for n in chord:
-                if not n.locked and patch is None and p!=128:
+                if approximate and not n.locked and patch is None and p!=128:
                     # No false claim of sample articulation: only conservative timing/velocity approximation.
                     if style=="staccato":
-                        n=replace(n,duration=max(.018,n.duration*.72))
+                        n=replace(n,duration=min(n.duration,max(.018,n.duration*.72)))
                     elif style=="marcato":
                         n=replace(n,velocity=min(127,round(n.velocity*1.08)))
                 result.append(Played(n,style))

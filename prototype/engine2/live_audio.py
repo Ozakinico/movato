@@ -83,7 +83,7 @@ class Scheduler:
                 if key in self.active:
                     synth.noteoff(ch,pitch)
                 if style is not None:
-                    synth.articulate(ch,style,not any(c==ch for c,_ in self.active if (c,_)!=key))
+                    synth.articulate(ch,style,not any(other[0]==ch and other!=key for other in self.active))
                 self.active[key]=ident
                 synth.noteon(ch,pitch,vel)
             elif self.active.get(key)==ident:
@@ -125,10 +125,15 @@ class LiveAudio:
         target=self.stream.time+(at-time.monotonic())
         self.scheduler.note(target,note.duration,note.pitch,note.program,note.velocity,style)
 
-    def expression(self,values):
+    def expression(self,values,exclude=()):
         for program in self.scheduler.programs:
+            if program in exclude:
+                continue
             for number,value in zip((1,11),values):
                 self.scheduler.expression(program,number,value)
+
+    def direct(self,pitch,program,velocity,duration):
+        self.scheduler.note(None,duration,pitch,program,velocity)
 
     def drum(self,pitch,velocity):
         # Schedule immediately; the callback starts it on the next available block.

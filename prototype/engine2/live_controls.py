@@ -51,7 +51,7 @@ class Controller:
             self.armed_at=now
 
     def set_mode(self,mode):
-        if mode not in ("auto","conduct","drums"):
+        if mode not in ("auto","conduct","drums","melody"):
             raise ValueError("invalid mode")
         self.mode=mode
 
@@ -133,6 +133,8 @@ class Controller:
         if self.state!="PERFORMING":
             self.cue(now,hand)
             return None
+        if self.mode=="melody" and hand=="right":
+            return "melody"
         conduct=self.mode=="conduct" or (self.mode=="auto" and self.conducting)
         if conduct and hand=="right":
             if self.beats and not .286<=now-self.beats[-1]<=1.395:

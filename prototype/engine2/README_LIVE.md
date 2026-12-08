@@ -62,3 +62,15 @@ python smoke_audio_bank.py --sfizz-lib /path/to/libsfizz.dylib
 ## 自動奏法・演奏表現
 
 bank.example.json の keyswitches は説明用の仮番号であり、特定の実音源に対応しない。実際のSFZを確認して sw_last（ラッチ式）キーと playable 範囲、default_style を指定する。CC1/11 の対応を確認した音源だけ expression_cc に設定する。未指定SFZは通常奏法、SF2は音価・アクセントによる近似。対応する実音源では長さ・前後の旋律・エネルギー・アーティキュレーションから staccato/pizzicato/legato 等を選択。チャンネルに別の音が鳴っている間は切り替えを保留。ドラム・確定音の音符データは変更しない。表現CCは最大10Hzで平滑化する。balanced/cinematic は共有の短いステレオルーム（映画音楽のホールを保証しない）を使う。Lightは共有ルームなし。ログに要求奏法・切替実績・保留数を記録。実サンプルでの聴感・ネイティブ動作は要検証。
+
+## 楽器編成と直接旋律
+
+--ensemble compact/chamber/orchestral/electronic、または --programs で3〜8楽器を選択。先頭3つは補助生成のlead/bass/comp、それ以降はAIが生成した時だけ鳴る。重ねて厚みを偽装しない。大編成は負荷評価用で、標準はcompact。--direct-program 73 等を明示した場合のみMキーで旋律モード。右手の水平位置が半音単位の音高、右打点が発音、左手はスネア。カメラ無しでは[/]で音高、SPACEで発音。生成器と別の楽器番号・チャンネルを使用し、明示入力を伴奏生成と競合させない。過去の直接音は文脈へ含める。調性の推定は行わず、直接音はクロマチック。持続・鼻歌・自然な旋律描画は未実装。
+
+同じMIDIを音源だけ変えて比較（モデルやカメラ不要）:
+
+```sh
+python render_playing.py auditions/first.mid --soundfont /path/to/gm.sf2 --bank /path/to/bank.json --sfizz-lib /path/to/libsfizz.dylib --compare --quality balanced
+```
+
+同じ音符時刻・音高・音価・velocityでSF2/SFZを逐次レンダリング。実音域に入らない場合はエラーを報告し、勝手に変更しない。--adapt（比較なし）で生成音の音域・奏法近似を許可する。WAVとJSONにロード時間、レンダー時間、処理速度、音声ピーク、奏法要求と実切替数を記録。オフライン速度はライブ負荷を保証しない。

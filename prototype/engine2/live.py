@@ -12,6 +12,7 @@ from live_plan import Planner
 from live_audio import LiveAudio
 from playing import plan_playing,ExpressionThrottle
 from collections import Counter
+from ensembles import PRESETS,select_programs,melody_pitch
 
 # Preserve and reuse ONLY the motion probe and fallback from movato, not melo.
 PHASE1=Path(__file__).resolve().parent.parent/"phase1"
@@ -46,7 +47,7 @@ def generate(model,req,seed,programs):
         programs=programs,history=req.history,history_seconds=req.history_seconds,
         register=req.intent.register,articulation=req.intent.articulation,
         tension=req.intent.tension,max_events=160)
-    return shape_performance(arrange(raw,(),req.intent.profile),
+    return shape_performance(arrange(raw,(),req.intent.profile,max_programs=len(programs)),
         req.intent.bpm,req.intent.profile,req.intent.swing)
 
 
@@ -65,13 +66,20 @@ def main():
     p.add_argument("--seed",type=int,default=42)
     p.add_argument("--bpm",type=float,default=108.)
     p.add_argument("--bars",type=int,choices=(1,2,4),default=1)
-    p.add_argument("--programs",nargs=3,type=int,default=[0,32,24],metavar=("LEAD","BASS","COMP"))
+    p.add_argument("--ensemble",choices=tuple(PRESETS),default="compact")
+    p.add_argument("--programs",nargs="+",type=int,help="3–8 distinct GM programs, lead/bass/comp first")
+    p.add_argument("--direct-program",type=int,help="optional separate direct melody program (M toggles mode)")
     p.add_argument("--block",type=int,default=256)
     p.add_argument("--rate",type=int,default=48000)
     p.add_argument("--log",type=Path,default=Path("auditions/live.json"))
     a=p.parse_args()
-    if (a.soundfont is not None and not a.soundfont.is_file()) or not (a.soundfont or a.bank) or not 43<=a.bpm<=210 or len(set(a.programs))!=3 or any(not 0<=n<128 for n in a.programs):
-        p.error("licensed SF2 and/or SFZ bank, BPM 43–210, three distinct pitched programs required")
+    if (a.soundfont is not None and not a.soundfont.is_file()) or not (a.soundfont or a.bank) or not 43<=a.bpm<=210:
+        p.error("licensed SF2 and/or SFZ bank and BPM 43–210 required")
+    try:
+        a.programs=select_programs(a.ensemble,a.programs,a.direct_program)
+    except ValueError as exc:
+        p.error(str(exc))
+    audio_programs=a.programs+((a.direct_program,) if a.direct_program is not None else ())
     from audio_bank import read_bank
     patches=read_bank(a.bank) if a.bank else {}
     import cv2
@@ -93,6 +101,10 @@ def main():
     hold_until=-1.
     retry_at=0.
     expression=ExpressionThrottle()
+    melody_position=.5
+    melody_range=(60,84)
+    if a.direct_program in patches:
+        melody_range=patches[a.direct_program].playable
     model_status="fallback only" if a.fallback_only else "loading model"
     try:
         if not a.keyboard:
@@ -103,8 +115,8 @@ def main():
             cap.set(cv2.CAP_PROP_FRAME_WIDTH,640)
             cap.set(cv2.CAP_PROP_FRAME_HEIGHT,480)
             pose=mp.solutions.pose.Pose(model_complexity=0,min_detection_confidence=.6,min_tracking_confidence=.6)
-        with LiveAudio(a.soundfont,a.programs,a.rate,a.block,quality=a.quality,patches=patches,sfizz_lib=a.sfizz_lib,max_sfz=a.max_sfz) as audio:
-            log.append({"audio_quality":a.quality,"sfz_programs":[p for p in (*a.programs,128) if p in patches]})
+        with LiveAudio(a.soundfont,audio_programs,a.rate,a.block,quality=a.quality,patches=patches,sfizz_lib=a.sfizz_lib,max_sfz=a.max_sfz) as audio:
+            log.append({"audio_quality":a.quality,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
             while True:
                 hits=[]
                 now=time.monotonic()
@@ -124,6 +136,9 @@ def main():
                     if tracked:
                         scale=max(.08,abs(lm[11].x-lm[12].x))
                         sy=(lm[11].y+lm[12].y)/2
+                        sx=(lm[11].x+lm[12].x)/2
+                        # Mirror camera horizontal axis; chromatic pitch, explicit trigger.
+                        melody_position=clamp(.5+(sx-lm[16].x)/(3*scale))
                         ready=lm[15].y<sy-.05*scale and lm[16].y<sy-.05*scale
                         gate=lm[15].y<sy-.2*scale and abs(lm[15].x-lm[11].x)>.55*scale
                         for hand,detector,i in (("right",right,16),("left",left,15)):
@@ -171,6 +186,13 @@ def main():
                         audio.drum(pitch,vel)
                         planner.direct_hit(now,pitch,vel)
                         log.append({"direct":result,"time":now,"velocity":vel})
+                    elif result=="melody" and a.direct_program is not None:
+                        pitch=melody_pitch(melody_position,*melody_range)
+                        vel=round(35+80*strength)
+                        duration=min(.6,30/controller.intent.bpm)
+                        audio.direct(pitch,a.direct_program,vel,duration)
+                        planner.direct_hit(now,pitch,vel,a.direct_program,duration)
+                        log.append({"direct":"melody","time":now,"pitch":pitch,"velocity":vel,"duration":duration,"program":a.direct_program})
                 controller.tick(now)
                 # Right-hand count has precedence when both downstrokes are seen together.
                 if controller.state=="ARMED" and any(h=="right" for h,_ in hits):
@@ -189,6 +211,8 @@ def main():
                         for item in played:
                             n=item.note
                             audio.schedule(phrase.origin+n.start,n,item.style)
+                        # Future context uses the actual scheduled notes after range fitting.
+                        planner.current=replace(phrase,notes=tuple(x.note for x in played))
                         log.append({"phrase":phrase.source,"origin":phrase.origin,
                             "seconds":phrase.seconds,"intent":vars(phrase.intent),"notes":len(played),
                             "articulations":dict(Counter(x.style for x in played))})
@@ -202,7 +226,7 @@ def main():
                     if controller.state=="PERFORMING":
                         values=expression.update(now,controller.intent)
                         if values is not None:
-                            audio.expression(values)
+                            audio.expression(values,exclude=(a.direct_program,))
                 elif planner.boundary is not None:
                     planner.reset()
                     audio.reset()
@@ -231,7 +255,11 @@ def main():
                     expression.reset()
                     right,left=Strike(),Strike()
                 if key==ord("c"):
-                    controller.set_mode({"auto":"conduct","conduct":"drums","drums":"auto"}[controller.mode])
+                    controller.set_mode({"auto":"conduct","conduct":"drums","drums":"auto","melody":"auto"}[controller.mode])
+                if key==ord("m") and a.direct_program is not None:
+                    controller.set_mode("auto" if controller.mode=="melody" else "melody")
+                if a.keyboard and key in (ord("["),ord("]")):
+                    melody_position=clamp(melody_position+(1 if key==ord("]") else -1)/max(1,melody_range[1]-melody_range[0]))
                 if a.keyboard:
                     now=time.monotonic()
                     controller.tick(now)
