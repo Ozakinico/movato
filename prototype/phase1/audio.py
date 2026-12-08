@@ -1,5 +1,6 @@
 """Phase 1 audio probe: original synthetic samples, not the production audio engine."""
 from collections import deque
+import time
 import numpy as np
 import sounddevice as sd
 
@@ -24,7 +25,10 @@ def samples(rate):
 
 class Audio:
     def __init__(self, rate=48000, block=128):
+        self.rate = rate
         self.bank = samples(rate)
+        self.scheduled = deque(maxlen=256)
+        self.pending = []
         self.commands = deque(maxlen=64)
         self.voices = []
         self.status_count = 0
@@ -35,7 +39,13 @@ class Audio:
     def play(self, name, strength=1.0):
         self.commands.append((name, min(1., max(0., strength))))
 
+    def schedule(self, sample, monotonic_time):
+        # PortAudio's stream clock and monotonic clock need not share an epoch.
+        target = self.stream.time + (monotonic_time-time.monotonic())
+        self.scheduled.append((target, sample))
+
     def reset(self):
+        self.scheduled.clear()
         self.commands.clear()
         self.commands.append(('reset', 0))
 
@@ -53,8 +63,9 @@ class Audio:
                 break
             if name == 'reset':
                 self.voices.clear()
+                self.pending.clear()
             else:
-                if len(self.voices) >= 16:
+                if len(self.voices) >= 48:
                     self.voices.pop(0)
                 self.voices.append((self.bank[name], 0, gain))
         remaining = []
@@ -63,7 +74,28 @@ class Audio:
             out[:n] += sample[pos:pos+n]*gain
             if pos+n < len(sample):
                 remaining.append((sample, pos+n, gain))
-        self.voices = remaining
+        # Place scheduled notes at the corresponding sample inside this output block.
+        for _ in range(256):
+            try:
+                self.pending.append(self.scheduled.popleft())
+            except IndexError:
+                break
+        future = []
+        block_start = timing.outputBufferDacTime
+        for target, sample in self.pending:
+            offset = round((target-block_start)*self.rate)
+            if offset >= frames:
+                future.append((target,sample))
+                continue
+            if offset < -int(.15*self.rate):
+                continue
+            offset=max(0,offset)
+            n=min(frames-offset,len(sample))
+            out[offset:offset+n]+=sample[:n]
+            if n<len(sample):
+                remaining.append((sample,n,1.0))
+        self.pending=future[-256:]
+        self.voices = remaining[-48:]
         np.clip(out, -.75, .75, out=out)
 
     def __enter__(self):
