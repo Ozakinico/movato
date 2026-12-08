@@ -15,10 +15,14 @@
 - Mac First, Cross-platform by Design. macOSを先行開発・検証環境とし、Windows対応を最初から設計に含める。
 - 完成した音楽だけでなく、作る過程の心地よさ・反応性・創作主体感を重視する。
 
+- 起動後は無音で待機し、人間の身体による開始合図で演奏を始める。
+
 ## ドキュメント
 
 | ファイル | 内容 |
 |---|---|
+| [UX](docs/UX.md) | 無音待機・開始合図・制作体験 |
+| [ENGINE_V0](docs/ENGINE_V0.md) | 音楽生成エンジンの初期実装仕様 |
 | [CONCEPT](docs/CONCEPT.md) | 背景・コンセプト・体験原則 |
 | [REQUIREMENTS](docs/REQUIREMENTS.md) | 機能要件・品質要件・初期範囲 |
 | [INTERACTION](docs/INTERACTION.md) | 身体動作・操作レイヤー・競合処理 |
