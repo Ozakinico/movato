@@ -36,7 +36,7 @@ python audition.py --seed 43 --seconds 8 --profile calm --output auditions/calm
 python audition.py --seed 43 --seconds 8 --profile drive --output auditions/drive
 ```
 
-同一seed・同一モデルで、生成時のsoft guidanceと編曲処理による違いを比較する。`--programs 0 32 48 128` で楽器を限定し、`--scale dorian --root 2` で音階を明示指定できる（指定しなければ制限しない）。テンションの完全な制御はまだ未実現。
+同一seed・同一モデルで、生成時のsoft guidanceと編曲処理による違いを比較する。`--programs 0 32 48 128` で楽器を限定し、`--scale dorian --root 2` で音階を明示指定できる（指定しなければ制限しない）。テンションの完全な制御はまだ未実現。生成されたタイミングを原則保持し、フレーズ単位の強弱とアクセントを付ける。明示的に `--swing .12` を指定した場合だけ裏拍を遅らせる。確定入力には適用しない。
 
 ## 指定した演奏の補完
 

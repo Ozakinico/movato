@@ -9,6 +9,7 @@ import time
 from arrangement import arrange
 from midi_io import read_midi,write_midi
 from metrics import summarize
+from performance import shape_performance
 
 
 def main():
@@ -29,9 +30,12 @@ def main():
     p.add_argument("--tracks",type=int,nargs="+",default=[0,32,48],help="1–4 generated MIDI-GPT GM programs")
     p.add_argument("--locked-midi",type=Path)
     p.add_argument("--profile",choices=("calm","balanced","drive","raw"),default="balanced")
+    p.add_argument("--swing",type=float,default=0.,help="explicit offbeat delay, fraction of a beat (0–0.25)")
     p.add_argument("--soundfont",type=Path)
     p.add_argument("--output",type=Path,default=Path("auditions/embedded"))
     a=p.parse_args()
+    if not 0<=a.swing<=.25:
+        p.error("swing must be 0–0.25")
     if not 40<=a.bpm<=220 or not 0<a.seconds<=30:
         p.error("BPM 40–220 and seconds 0–30")
     if a.backend in ("midigpt","hybrid") and a.offline and not a.checkpoint:
@@ -86,14 +90,14 @@ def main():
     elapsed=time.monotonic()-loaded
     if not raw:
         raise RuntimeError("model returned no valid notes")
-    notes=arrange(raw,locked,a.profile)
+    notes=shape_performance(arrange(raw,locked,a.profile),a.bpm,a.profile,a.swing)
     if not notes:
         raise RuntimeError("arrangement returned no notes")
     raw_notes=arrange(raw,locked,"raw",15)
     write_midi(a.output.with_suffix(".raw.mid"),raw_notes,a.bpm)
     write_midi(a.output.with_suffix(".mid"),notes,a.bpm)
     revision=getattr(model,"revision",None) if a.backend in ("anticipation","hybrid") else None
-    log={"backend":a.backend,"model":identity,"revision":revision,"seed":a.seed,"bpm_metadata":a.bpm,"profile":a.profile,"max_events":a.max_events,"programs":a.programs,"tracks":a.tracks,"scale":a.scale,"root":a.root,"load_seconds":loaded-start,"generation_seconds":elapsed,"raw_notes":len(raw),"output_notes":len(notes),"metrics":{"raw":summarize(raw_notes),"arranged":summarize(notes)},"notes":[asdict(n) for n in notes]}
+    log={"backend":a.backend,"model":identity,"revision":revision,"seed":a.seed,"bpm_metadata":a.bpm,"profile":a.profile,"swing":a.swing,"max_events":a.max_events,"programs":a.programs,"tracks":a.tracks,"scale":a.scale,"root":a.root,"load_seconds":loaded-start,"generation_seconds":elapsed,"raw_notes":len(raw),"output_notes":len(notes),"metrics":{"raw":summarize(raw_notes),"arranged":summarize(notes)},"notes":[asdict(n) for n in notes]}
     a.output.with_suffix(".json").write_text(json.dumps(log,indent=2),encoding="utf-8")
     if a.soundfont:
         for suffix in (".raw","."):

@@ -4,6 +4,7 @@ from pathlib import Path
 from events import Event
 from arrangement import arrange, collision_cost, peak_during, lead_program
 from metrics import summarize
+from performance import shape_performance, beat_accent
 from guidance import SamplingGuidance, profile_spec
 from track_plan import plans, context_events
 from midi_io import write_midi, read_midi
@@ -100,6 +101,25 @@ class EngineTests(unittest.TestCase):
         m=summarize([a,b])
         self.assertEqual(m["peak_polyphony"],2)
         self.assertAlmostEqual(m["low_collision_pair_seconds"],.5)
+    def test_performance_lock_and_timing(self):
+        locked=Event(.125,.3,61,0,101,True)
+        free=Event(.25,.15,70,0,80)
+        out=shape_performance([locked,free],120,"drive")
+        self.assertIn(locked,out)
+        self.assertEqual(out[1].start,free.start)
+    def test_performance_raw(self):
+        n=Event(.25,.15,70,0,80)
+        self.assertEqual(shape_performance([n],120,"raw",.2),[n])
+    def test_explicit_swing(self):
+        n=Event(.25,.1,70,0,80)
+        out=shape_performance([n],120,"drive",.2)
+        self.assertAlmostEqual(out[0].start,.35)
+    def test_swing_does_not_overlap_same_note(self):
+        notes=[Event(.25,.15,70,0,80),Event(.41,.1,70,0,80,True)]
+        out=shape_performance(notes,120,"drive",.2)
+        self.assertEqual(out[0].start,.25)
+    def test_accent_contrast(self):
+        self.assertGreater(beat_accent(.25,120,"drive")-beat_accent(.125,120,"drive"),beat_accent(.25,120,"calm")-beat_accent(.125,120,"calm"))
     def test_pitch_mask(self):
         allowed=resolve_pitch_allow_set({"scale":"major","root":0})
         self.assertIn(60,allowed)
