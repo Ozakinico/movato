@@ -22,15 +22,17 @@ class Anticipatory:
         if revision:
             opts["revision"]=revision
         self.model=AutoModelForCausalLM.from_pretrained(MODEL,**opts).to(device).eval()
+        self.revision=getattr(self.model.config,"_commit_hash",None) or revision
 
     def generate(self, seconds, seed, locked=(), top_p=.92, max_events=384):
         from anticipation.config import TIME_RESOLUTION, MAX_TIME, MAX_DUR
         from anticipation.vocab import TIME_OFFSET,DUR_OFFSET,NOTE_OFFSET,CONTROL_OFFSET,REST
         from anticipation.sample import generate
-        from anticipation import ops
         if not 0<seconds<=30 or not 0<top_p<=1 or not 1<=max_events<=1024:
             raise ValueError("seconds 0–30; top_p 0–1; max_events 1–1024")
         self.torch.manual_seed(seed)
+        if len(locked)>256:
+            raise ValueError('too many locked notes for the initial model context; use a short phrase')
         control=[]
         for n in sorted(locked,key=lambda x:x.start):
             if n.start>=seconds:

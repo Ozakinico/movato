@@ -29,7 +29,7 @@ python audition.py --soundfont /path/to/your.sf2 --output auditions/first
 open auditions
 ```
 
-first.raw.mid/.raw.wavはモデル出力の軽い重複・チャンネル整理版。first.mid/.wavはmovatoの編曲フィルタを適用したもの。JSONには実行時間・音符・seed・モデルを記録。SoundFontはユーザーが用意する。ライセンス未確認素材を配布しない。
+first.raw.mid/.raw.wavはモデル出力の軽い重複・チャンネル整理版。first.mid/.wavはmovatoの編曲フィルタを適用したもの。JSONには実行時間・音符・seed・モデルを記録。SoundFontはユーザーが用意する（例: [GeneralUser GS公式](https://www.schristiancollins.com/generaluser.php)から取得し、同梱ライセンスを確認）。ライセンス未確認素材を配布しない。
 
 ```sh
 python audition.py --seed 43 --seconds 8 --profile calm --output auditions/calm
@@ -44,7 +44,7 @@ python audition.py --seed 43 --seconds 8 --profile drive --output auditions/driv
 python audition.py --locked-midi /path/to/your_melody.mid --seconds 12 --output auditions/infill
 ```
 
-MIDIの音をモデルのcontrol tokenにして条件付けし、元の音高・時刻・強さ・長さを独立イベントとして保持する。入力MIDIの全イベントを保持するので、生成時間より長い入力でも切り捨てない。入力の録音・演奏はユーザーが権利を持つものを使う。
+MIDIの音をモデルのcontrol tokenにして条件付けし、元の音高・時刻・強さ・長さを独立イベントとして保持する。MIDI書き出し時にはtick分解能へ量子化する。元MIDIの複数チャンネルに同一program・同一pitchが重なる場合は現在の出力形式では区別できないため、誤って変換せずエラーにする。入力MIDIの全イベントを保持するので、生成時間より長い入力でも切り捨てない。入力の録音・演奏はユーザーが権利を持つものを使う。
 
 ## MIDI-GPT（別系統の研究用、任意）
 

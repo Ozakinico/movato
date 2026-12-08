@@ -32,6 +32,8 @@ def main():
         p.error("MIDI-GPT initial experiment does not accept locked MIDI; offline requires a local checkpoint")
     if a.soundfont and (not a.soundfont.is_file() or not shutil.which("fluidsynth")):
         p.error("provide an existing licensed SoundFont and install fluidsynth")
+    if not 0<=a.seed<2**32:
+        p.error("seed must be 0–4294967295")
     a.output.parent.mkdir(parents=True,exist_ok=True)
     from models import Anticipatory,MidiGPT,MODEL
     locked=read_midi(a.locked_midi,True) if a.locked_midi else []
@@ -56,7 +58,8 @@ def main():
         raise RuntimeError("arrangement returned no notes")
     write_midi(a.output.with_suffix(".raw.mid"),arrange(raw,locked,"raw",15),a.bpm)
     write_midi(a.output.with_suffix(".mid"),notes,a.bpm)
-    log={"backend":a.backend,"model":identity,"revision":a.revision,"seed":a.seed,"bpm_metadata":a.bpm,"profile":a.profile,"load_seconds":loaded-start,"generation_seconds":elapsed,"raw_notes":len(raw),"output_notes":len(notes),"notes":[asdict(n) for n in notes]}
+    revision=getattr(model,"revision",None) if a.backend=="anticipation" else None
+    log={"backend":a.backend,"model":identity,"revision":revision,"seed":a.seed,"bpm_metadata":a.bpm,"profile":a.profile,"load_seconds":loaded-start,"generation_seconds":elapsed,"raw_notes":len(raw),"output_notes":len(notes),"notes":[asdict(n) for n in notes]}
     a.output.with_suffix(".json").write_text(json.dumps(log,indent=2),encoding="utf-8")
     if a.soundfont:
         for suffix in (".raw","."):

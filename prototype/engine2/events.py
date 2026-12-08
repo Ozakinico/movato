@@ -21,7 +21,7 @@ class Event:
             raise ValueError("non-finite note time")
         if self.start < 0 or self.duration <= 0:
             raise ValueError("invalid note time")
-        if not 0 <= self.pitch <= 127 or not 0 <= self.program <= 128:
+        if type(self.pitch) is not int or type(self.program) is not int or not 0 <= self.pitch <= 127 or not 0 <= self.program <= 128:
             raise ValueError("invalid MIDI pitch or program")
-        if not 1 <= self.velocity <= 127:
+        if type(self.velocity) is not int or not 1 <= self.velocity <= 127:
             raise ValueError("invalid velocity")

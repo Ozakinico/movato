@@ -10,6 +10,10 @@ def overlaps(a,b):
     return min(a.end,b.end)-max(a.start,b.start) > .008
 
 
+def duplicate(a,b):
+    return a.program==b.program and a.pitch==b.pitch and min(a.end,b.end)>max(a.start,b.start)+1e-9
+
+
 def role(program):
     if program==128:
         return "drums"
@@ -37,6 +41,7 @@ def collision_cost(a,b):
 def arrange(generated, locked=(), profile="balanced", max_programs=6):
     if profile not in ("calm","balanced","drive","raw"):
         raise ValueError("invalid arrangement profile")
+    generated=tuple(generated)
     locked=tuple(replace(n,locked=True) for n in locked)
     if len({n.program for n in locked if n.program!=128})>15:
         raise ValueError("too many locked MIDI programs")
@@ -54,7 +59,7 @@ def arrange(generated, locked=(), profile="balanced", max_programs=6):
         if n.program not in allow or n.locked:
             continue
         # Model control notes or generated copies cannot double the explicit note.
-        if any(x.program==n.program and x.pitch==n.pitch and overlaps(n,x) for x in selected):
+        if any(duplicate(n,x) for x in selected):
             continue
         if profile=="raw":
             selected.append(n)
@@ -87,6 +92,8 @@ def arrange(generated, locked=(), profile="balanced", max_programs=6):
                 p=candidate.pitch+shift
                 if 24<=p<=96:
                     c=replace(candidate,pitch=p)
+                    if any(duplicate(c,x) for x in simultaneous):
+                        continue
                     score=sum(collision_cost(c,x) for x in simultaneous)+.65*(1-pitch_shape_weight({"type":"normal","mean":center,"std":15},p))
                     alternatives.append((score,c))
             if alternatives:
@@ -96,5 +103,8 @@ def arrange(generated, locked=(), profile="balanced", max_programs=6):
                     cost=sum(collision_cost(candidate,x) for x in simultaneous)
             if cost>2.4:
                 continue
+        # Octave relocation and minimum duration can create a new duplicate.
+        if any(duplicate(candidate,x) for x in selected):
+            continue
         selected.append(candidate)
     return sorted(selected,key=lambda n:(n.start,n.program,n.pitch,not n.locked))

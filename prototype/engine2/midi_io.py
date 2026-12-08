@@ -30,7 +30,9 @@ def read_midi(path, locked=False):
 
 def write_midi(path, notes, bpm=120):
     # Use one channel per program, with drums on 9. The real times remain independent of BPM.
-    if bpm <= 0:
+    import math
+    notes=tuple(notes)
+    if not math.isfinite(bpm) or bpm <= 0:
         raise ValueError("BPM must be positive")
     path = Path(path)
     path.parent.mkdir(parents=True,exist_ok=True)
@@ -39,6 +41,14 @@ def write_midi(path, notes, bpm=120):
     meta = mido.MidiTrack()
     mid.tracks.append(meta)
     meta.append(mido.MetaMessage("set_tempo",tempo=tempo,time=0))
+    # Reject ambiguous overlapping same-program/same-pitch events rather than silently
+    # corrupting a locked note. The current format intentionally uses one channel per program.
+    last_end={}
+    for n in sorted(notes,key=lambda n:(n.start,n.program,n.pitch)):
+        key=(n.program,n.pitch)
+        if n.start < last_end.get(key,-1)-1e-9:
+            raise ValueError(f'overlapping identical MIDI pitch/program: {key}; separate original channels before export')
+        last_end[key]=n.end
     programs = sorted({n.program for n in notes if n.program != 128})
     if len(programs)>15:
         raise ValueError("MIDI supports only 15 pitched channels in this format")

@@ -47,6 +47,19 @@ class EngineTests(unittest.TestCase):
                 self.assertEqual((a.pitch,a.program,a.velocity),(b.pitch,b.program,b.velocity))
                 self.assertAlmostEqual(a.start,b.start,places=3)
                 self.assertAlmostEqual(a.duration,b.duration,places=3)
+    def test_iterator(self):
+        notes=(Event(i, .1,60,0) for i in range(4))
+        self.assertEqual(len(arrange(notes,profile="raw")),4)
+    def test_near_overlap_is_not_exported(self):
+        notes=[Event(0,.5,60,0),Event(.496,.1,60,0)]
+        self.assertEqual(len(arrange(notes,profile="raw")),1)
+    def test_midi_rejects_ambiguous_overlap(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            with self.assertRaises(ValueError):
+                write_midi(Path(tmp)/"bad.mid",[Event(0,1,60,0),Event(.5,1,60,0)])
+    def test_invalid_pitch_type(self):
+        with self.assertRaises(ValueError):
+            Event(0,1,60.5,0)
     def test_pitch_mask(self):
         allowed=resolve_pitch_allow_set({"scale":"major","root":0})
         self.assertIn(60,allowed)
