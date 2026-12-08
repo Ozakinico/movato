@@ -3,7 +3,7 @@
 | Component | Revision | License / use |
 |---|---|---|
 | [Anticipatory Music Transformer](https://github.com/jthickstun/anticipation) | af37397922665a0fb8d474d7988b0f3755a38d45 | Apache 2.0; vendor/anticipation includes selected source modules. Changes to sample.py are marked. |
-| [Stanford music-small-800k](https://huggingface.co/stanford-crfm/music-small-800k) | download revision recorded only if explicitly supplied | model card Apache 2.0; not redistributed. Training on Lakh MIDI; check output rights separately. |
+| [Stanford music-small-800k](https://huggingface.co/stanford-crfm/music-small-800k) | 290d400b909bdea061c4f364826c5dadb5ad95ba (default; full revision override) | model card Apache 2.0; not redistributed. Training on Lakh MIDI; check output rights separately. |
 | [MIDI-GPT](https://github.com/Metacreation-Lab/MIDI-GPT) | e8516c280c002e924479ffc099c910e2679a9a75 | MIT; extracted pitch/rhythm functions from src/python/midigpt/inference/config.py. Optional released library 0.4.2. |
 | [MIDI-GPT weights](https://huggingface.co/Metacreation/MIDI-GPT) | user-authorized checkpoint | Metacreation Non-Commercial Research License. No redistribution or approval bypass. |
 | [MusicLang](https://github.com/MusicLang/musiclang/blob/6d1f4afc88cdbc7be3635862cafd980e41e77f67/musiclang/transform/composing/counterpoint.py) | 6d1f4afc88cdbc7be3635862cafd980e41e77f67 | BSD 2-Clause per upstream LICENSE.md. Referenced algorithm; independently implemented chromatic/time-overlap adaptation, no copied source. |

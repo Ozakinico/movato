@@ -1,7 +1,7 @@
 """Local model inference; no remote generation API. Download weights once, then execute locally."""
 from pathlib import Path
 import sys
-import time
+import re
 from events import Event
 
 VENDOR=Path(__file__).resolve().parent/"vendor"
@@ -9,7 +9,9 @@ if str(VENDOR) not in sys.path:
     sys.path.insert(0,str(VENDOR))
 
 MODEL="stanford-crfm/music-small-800k"
-# Model revision may be explicitly fixed by the caller after verifying files.
+MODEL_REVISION="290d400b909bdea061c4f364826c5dadb5ad95ba"
+# Official Stanford checkpoint contains pytorch_model.bin, not safetensors.
+# Load only tensors with torch>=2.6 and disable remote code.
 # Do not silently pretend a failed model run was a successful fallback.
 
 
@@ -18,9 +20,10 @@ class Anticipatory:
         import torch
         from transformers import AutoModelForCausalLM
         self.torch=torch
-        opts=dict(local_files_only=offline,trust_remote_code=False,use_safetensors=True)
-        if revision:
-            opts["revision"]=revision
+        revision=revision or MODEL_REVISION
+        if not re.fullmatch(r"[0-9a-f]{40}",revision):
+            raise ValueError("model revision must be a full SHA-1 commit hash")
+        opts=dict(local_files_only=offline,trust_remote_code=False,use_safetensors=False,weights_only=True,revision=revision)
         self.model=AutoModelForCausalLM.from_pretrained(MODEL,**opts).to(device).eval()
         self.revision=getattr(self.model.config,"_commit_hash",None) or revision
 

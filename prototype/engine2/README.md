@@ -17,7 +17,7 @@ python audition.py --seconds 8 --output auditions/first
 
 最初はCPUを指定する（デフォルト）。初回モデルダウンロードが必要。モデルファイルはGitHubに置かずHugging Faceのキャッシュに保存される。取得後は `--offline` でローカルのみを使う。MPSは実測後に比較する。
 
-AnticipatoryのSmallモデル（128M、モデルカードApache 2.0）を使う。演奏データ・生成物の権利関係は別途確認。出力は秒単位の音符であり、`--bpm` はMIDIテンポメタデータで、Anticipatoryへの厳密なBPM指示ではない。ただし現在は `--profile` に応じて生成時のlogitに拍グリッド、音価、音域のsoft weightを加えるため、BPMに近い拍感を誘導する。`--profile raw` は誘導なし。モデルはベロシティを学習表現しないので初期値72とする。
+AnticipatoryのSmallモデル（128M、モデルカードApache 2.0）を使う。公式リビジョン `290d400b909bdea061c4f364826c5dadb5ad95ba` を固定。公式の重みはPyTorch `.bin` 形式のため、PyTorch 2.6の `weights_only=True` と `trust_remote_code=False` で読み込む。任意の未確認重みを自動取得・実行しない。演奏データ・生成物の権利関係は別途確認。出力は秒単位の音符であり、`--bpm` はMIDIテンポメタデータで、Anticipatoryへの厳密なBPM指示ではない。ただし現在は `--profile` に応じて生成時のlogitに拍グリッド、音価、音域のsoft weightを加えるため、BPMに近い拍感を誘導する。`--profile raw` は誘導なし。モデルはベロシティを学習表現しないので初期値72とする。
 
 ## 聴く
 

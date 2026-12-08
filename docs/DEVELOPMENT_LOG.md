@@ -44,3 +44,9 @@
 - 単一トラックだけでは目的を満たさないため、MIDI-GPTのScore/Track/Bar/NoteとTrackPromptに合わせ、複数楽器を順次生成して既存トラックを文脈にする処理を追加。
 - Anticipatoryの生成声部を固定文脈としてMIDI-GPTが伴奏を補うhybrid実験経路を追加。学習済み重みはライセンス承認後のみ。モデルAPIの実機検証は未完了。
 - 生成トラックだけを回収し元の確定入力とは独立して保持。秒→小節内tick変換はモデル向けコピーのみ、ドラム文脈は今回は対象外。追加3テスト。
+
+## 6回目のレビューと修正（実モデル読み込み）
+
+- [4回目の実モデルCI](https://github.com/Ozakinico/movato/actions/runs/48142754815) は依存導入成功、Mac/Linux単体テスト成功、モデル取得に失敗。公式Smallリポジトリにsafetensorsがないことを確認。
+- Stanford公式モデルのcommit 290d400b909bdea061c4f364826c5dadb5ad95ba に固定し、torch 2.6 weights_only=True / trust_remote_code=False で公式PyTorch重みを読み込む。モデル変換サービスへ依存しない。ログにrevisionを保存。
+- 実モデルの再テストを起動する。

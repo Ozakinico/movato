@@ -18,7 +18,7 @@ def main():
     p.add_argument("--bpm",type=float,default=108)
     p.add_argument("--seed",type=int,default=42)
     p.add_argument("--device",choices=("cpu","mps"),default="cpu")
-    p.add_argument("--revision")
+    p.add_argument("--revision",help="optional full official Stanford model revision SHA")
     p.add_argument("--max-events",type=int,default=384)
     p.add_argument("--programs",type=int,nargs="+",help="optional GM program allow-list (128=drums), Anticipatory only")
     p.add_argument("--scale",help="optional MIDI-GPT scale preset, Anticipatory only")
