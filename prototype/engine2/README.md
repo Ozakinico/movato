@@ -56,7 +56,7 @@ hf auth login
 python audition.py --backend midigpt --bars 4 --output auditions/midigpt
 ```
 
-同一プロセスのC++/Pythonライブラリを使う。既存のHTTP/OSCサーバは使わない。初期はピアノ1トラックの生成のみ。ライセンス承認・チェックポイント取得・実機互換性は未検証。承認を迂回しない。ローカル重みは `--checkpoint path/to/model.safetensors`。
+同一プロセスのC++/Pythonライブラリを使う。既存のHTTP/OSCサーバは使わない。初期設定はピアノ・ベース・ストリングスの3トラックを順次生成し、前のトラックを文脈として利用する。`--tracks 0 32 48` で変更可能。`--locked-midi` を指定すると、元の演奏を固定した文脈として別の楽器を生成する。`--backend hybrid` はAnticipatoryが生成した一つの旋律系トラックを文脈としてMIDI-GPTが別楽器を補完する実験モード。どちらもMIDI-GPT重みの本人承認が必要。ライセンス承認・チェックポイント取得・実機互換性は未検証。承認を迂回しない。ローカル重みは `--checkpoint path/to/model.safetensors`。
 
 ## 何を取り込んだか
 

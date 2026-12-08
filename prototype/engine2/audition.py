@@ -12,7 +12,7 @@ from midi_io import read_midi,write_midi
 
 def main():
     p=argparse.ArgumentParser(description="movato experimental embedded music engine")
-    p.add_argument("--backend",choices=("anticipation","midigpt"),default="anticipation")
+    p.add_argument("--backend",choices=("anticipation","midigpt","hybrid"),default="anticipation")
     p.add_argument("--seconds",type=float,default=8)
     p.add_argument("--bars",type=int,default=4)
     p.add_argument("--bpm",type=float,default=108)
@@ -25,6 +25,7 @@ def main():
     p.add_argument("--root",type=int,default=0,help="scale root pitch class")
     p.add_argument("--offline",action="store_true")
     p.add_argument("--checkpoint",type=Path)
+    p.add_argument("--tracks",type=int,nargs="+",default=[0,32,48],help="1–4 generated MIDI-GPT GM programs")
     p.add_argument("--locked-midi",type=Path)
     p.add_argument("--profile",choices=("calm","balanced","drive","raw"),default="balanced")
     p.add_argument("--soundfont",type=Path)
@@ -32,8 +33,12 @@ def main():
     a=p.parse_args()
     if not 40<=a.bpm<=220 or not 0<a.seconds<=30:
         p.error("BPM 40–220 and seconds 0–30")
-    if a.backend=="midigpt" and (a.locked_midi or a.offline and not a.checkpoint or a.programs or a.scale):
-        p.error("MIDI-GPT initial experiment does not accept locked MIDI; offline requires a local checkpoint")
+    if a.backend in ("midigpt","hybrid") and a.offline and not a.checkpoint:
+        p.error("offline MIDI-GPT requires a local checkpoint")
+    if a.backend=="midigpt" and (a.programs or a.scale):
+        p.error("use --tracks for MIDI-GPT; --programs/--scale are Anticipatory sampling controls")
+    if a.backend in ("midigpt","hybrid") and a.bars not in (4,8):
+        p.error("MIDI-GPT supports 4 or 8 bars in this probe")
     if a.soundfont and (not a.soundfont.is_file() or not shutil.which("fluidsynth")):
         p.error("provide an existing licensed SoundFont and install fluidsynth")
     if not 0<=a.seed<2**32:
@@ -46,18 +51,36 @@ def main():
     from models import Anticipatory,MidiGPT,MODEL
     locked=read_midi(a.locked_midi,True) if a.locked_midi else []
     start=time.monotonic()
-    if a.backend=="anticipation":
+    if a.backend in ("anticipation","hybrid"):
         model=Anticipatory(a.device,a.revision,a.offline)
         loaded=time.monotonic()
         mask={"scale":a.scale,"root":a.root} if a.scale else None
         raw=model.generate(a.seconds,a.seed,locked,max_events=a.max_events,profile=a.profile,bpm=a.bpm,programs=a.programs,pitch_mask=mask)
         identity=MODEL
+        if a.backend=="hybrid":
+            # Use an actual model-generated pitched voice as the fixed score context.
+            # Explicit user events retain priority and are never replaced.
+            model_notes=[n for n in raw if n.program!=128]
+            if not model_notes:
+                raise RuntimeError("Anticipatory generated no pitched context")
+            by_program={}
+            for n in model_notes:
+                by_program.setdefault(n.program,[]).append(n)
+            lead=max(by_program,key=lambda k:(len(by_program[k]),-k))
+            context=arrange(by_program[lead],locked,"raw",15)
+            midigpt=MidiGPT(a.checkpoint,a.device)
+            raw_path=a.output.with_suffix(".model.mid")
+            generated=midigpt.generate_file(raw_path,a.bars,a.bpm,a.seed,a.profile,a.tracks,context=context)
+            accompaniment=[n for n in read_midi(raw_path) if n.program in generated]
+            # Keep the first model's lead, not its entire unrelated arrangement.
+            raw=[n for n in context if not n.locked]+accompaniment
+            identity=MODEL+" + "+str(a.checkpoint or "expressive_medium")
     else:
         model=MidiGPT(a.checkpoint,a.device)
         loaded=time.monotonic()
         raw_path=a.output.with_suffix(".model.mid")
-        model.generate_file(raw_path,a.bars,a.bpm,a.seed,a.profile)
-        raw=read_midi(raw_path)
+        generated=model.generate_file(raw_path,a.bars,a.bpm,a.seed,a.profile,a.tracks,context=locked)
+        raw=[n for n in read_midi(raw_path) if n.program in generated]
         identity=str(a.checkpoint or "expressive_medium")
     elapsed=time.monotonic()-loaded
     if not raw:
@@ -67,8 +90,8 @@ def main():
         raise RuntimeError("arrangement returned no notes")
     write_midi(a.output.with_suffix(".raw.mid"),arrange(raw,locked,"raw",15),a.bpm)
     write_midi(a.output.with_suffix(".mid"),notes,a.bpm)
-    revision=getattr(model,"revision",None) if a.backend=="anticipation" else None
-    log={"backend":a.backend,"model":identity,"revision":revision,"seed":a.seed,"bpm_metadata":a.bpm,"profile":a.profile,"max_events":a.max_events,"programs":a.programs,"scale":a.scale,"root":a.root,"load_seconds":loaded-start,"generation_seconds":elapsed,"raw_notes":len(raw),"output_notes":len(notes),"notes":[asdict(n) for n in notes]}
+    revision=getattr(model,"revision",None) if a.backend in ("anticipation","hybrid") else None
+    log={"backend":a.backend,"model":identity,"revision":revision,"seed":a.seed,"bpm_metadata":a.bpm,"profile":a.profile,"max_events":a.max_events,"programs":a.programs,"tracks":a.tracks,"scale":a.scale,"root":a.root,"load_seconds":loaded-start,"generation_seconds":elapsed,"raw_notes":len(raw),"output_notes":len(notes),"notes":[asdict(n) for n in notes]}
     a.output.with_suffix(".json").write_text(json.dumps(log,indent=2),encoding="utf-8")
     if a.soundfont:
         for suffix in (".raw","."):

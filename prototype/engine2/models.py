@@ -63,14 +63,34 @@ class MidiGPT:
         from midigpt.inference import InferenceEngine
         self.engine=InferenceEngine.from_checkpoint(str(checkpoint),device=device) if checkpoint else InferenceEngine.from_pretrained(name,device=device)
 
-    def generate_file(self, output, bars, bpm, seed, profile, program=0):
-        from midigpt import Score,Track,Bar
+    def generate_file(self, output, bars, bpm, seed, profile, programs=(0,32,48), context=()):
+        from midigpt import Score,Track,Bar,Note
         from midigpt.inference import GenerationRequest,InferenceConfig,TrackPrompt
+        from track_plan import plans,context_events
         if bars not in (4,8):
             raise ValueError("initial MIDI-GPT experiment supports 4 or 8 bars")
-        # Keep this small until checkpoint compatibility and speed are measured.
-        # Attributes differ across checkpoints, so no undocumented attribute IDs.
-        score=Score(tracks=[Track(bars=[Bar() for _ in range(bars)],instrument=program,track_type="melodic")],resolution=480,tempo=round(60_000_000/bpm))
-        req=GenerationRequest(tracks=[TrackPrompt(id=0,bars=list(range(bars)),autoregressive=True)],config=InferenceConfig(seed=seed,temperature=.95,top_p=.92,model_dim=4,mask_mode="attention",polyphony_hard_limit=2 if profile=="calm" else 4))
-        result=self.engine.session(score,req).run()
-        result.to_midi(str(output))
+        tracks=plans(programs)
+        context=tuple(context)
+        existing={}
+        for program,bar,onset,duration,pitch,velocity in context_events(context,bars,bpm):
+            if program not in existing:
+                existing[program]=Track(bars=[Bar() for _ in range(bars)],instrument=program,track_type="melodic")
+            existing[program].bars[bar].notes.append(Note(pitch=pitch,velocity=velocity,onset_ticks=onset,duration_ticks=duration))
+        score=Score(tracks=list(existing.values()),resolution=480,tempo=round(60_000_000/bpm))
+        generated_programs=[]
+        for i,plan in enumerate(tracks):
+            if plan.program in existing:
+                continue # a context instrument is held fixed
+            tid=len(score.tracks)
+            score.tracks.append(Track(bars=[Bar() for _ in range(bars)],instrument=plan.program,track_type="melodic"))
+            # Earlier completed tracks become context, not generation targets.
+            controls={"pitch_mask":{"shape":{"type":"normal","mean":plan.center,"std":14}}}
+            prompts=[TrackPrompt(id=j,bars=[]) for j in range(tid)]
+            prompts.append(TrackPrompt(id=tid,bars=list(range(bars)),autoregressive=(tid==0),controls=controls))
+            req=GenerationRequest(tracks=prompts,config=InferenceConfig(seed=seed+i,temperature=.95,top_p=.92,model_dim=4,mask_mode="attention",polyphony_hard_limit=plan.max_polyphony,density_hard_limit=8 if profile=="calm" else 16,max_attempts=2))
+            score=self.engine.session(score,req).run()
+            generated_programs.append(plan.program)
+        if not generated_programs:
+            raise ValueError("select at least one program not present in the fixed context")
+        score.to_midi(str(output))
+        return frozenset(generated_programs)

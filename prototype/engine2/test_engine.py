@@ -4,6 +4,7 @@ from pathlib import Path
 from events import Event
 from arrangement import arrange, collision_cost
 from guidance import SamplingGuidance, profile_spec
+from track_plan import plans, context_events
 from midi_io import write_midi, read_midi
 from vendor.midigpt_controls import resolve_pitch_allow_set, pitch_shape_weight, rhythm_grid_weight
 
@@ -71,6 +72,17 @@ class EngineTests(unittest.TestCase):
     def test_guide_empty_pitch(self):
         with self.assertRaises(ValueError):
             SamplingGuidance("drive",108,pitch_mask={"pitches":[]})
+    def test_track_plan(self):
+        p=plans([0,32,48,0])
+        self.assertEqual([x.program for x in p],[0,32,48])
+        self.assertEqual(p[1].max_polyphony,1)
+        self.assertEqual(p[2].max_polyphony,3)
+    def test_context_does_not_mutate(self):
+        n=Event(1.9,.4,60,0,99,True)
+        self.assertEqual(context_events([n],4,120),[(0,0,1824,96,60,99)])
+        self.assertEqual(n.duration,.4)
+    def test_context_ignores_drum_for_model_only(self):
+        self.assertEqual(context_events([Event(0,.1,36,128)],4,120),[])
     def test_pitch_mask(self):
         allowed=resolve_pitch_allow_set({"scale":"major","root":0})
         self.assertIn(60,allowed)
