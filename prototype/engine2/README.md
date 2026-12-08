@@ -38,6 +38,15 @@ python audition.py --seed 43 --seconds 8 --profile drive --output auditions/driv
 
 同一seed・同一モデルで、生成時のsoft guidanceと編曲処理による違いを比較する。`--programs 0 32 48 128` で楽器を限定し、`--scale dorian --root 2` で音階を明示指定できる（指定しなければ制限しない）。テンションの完全な制御はまだ未実現。生成されたタイミングを原則保持し、フレーズ単位の強弱とアクセントを付ける。明示的に `--swing .12` を指定した場合だけ裏拍を遅らせる。確定入力には適用しない。
 
+## 3音源の一括比較（推奨）
+
+```sh
+python compare.py --seconds 8 --soundfont /path/to/your.sf2
+open auditions/compare
+```
+
+calm / balanced / drive の同一seed・同一BPM・同一音源による比較を作る。各profileのモデル生成時から誘導を変える。 `--same-source` を付けると、同一の元音符を使い、編曲と演奏表現だけの効果を比較できる。summary.jsonに共通指標、生成時間、音声peak/RMS/クリッピング率を保存する。SoundFontを省略すればMIDIとJSONだけを生成する。モデルは1回だけ読み込む。
+
 ## 指定した演奏の補完
 
 ```sh

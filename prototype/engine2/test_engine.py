@@ -5,6 +5,7 @@ from events import Event
 from arrangement import arrange, collision_cost, peak_during, lead_program
 from metrics import summarize
 from performance import shape_performance, beat_accent
+from export_take import save_take, audio_metrics
 from guidance import SamplingGuidance, profile_spec
 from track_plan import plans, context_events
 from midi_io import write_midi, read_midi
@@ -120,6 +121,27 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(out[0].start,.25)
     def test_accent_contrast(self):
         self.assertGreater(beat_accent(.25,120,"drive")-beat_accent(.125,120,"drive"),beat_accent(.25,120,"calm")-beat_accent(.125,120,"calm"))
+    def test_save_take(self):
+        import json
+        locked=Event(.137,.479,61,0,93,True)
+        raw=[Event(.2,.3,72,48,70)]
+        with tempfile.TemporaryDirectory() as tmp:
+            base=Path(tmp)/"take"
+            log=save_take(base,raw,[locked],108,"calm",0.,{"seed":1})
+            self.assertTrue(base.with_suffix(".mid").exists())
+            self.assertTrue(base.with_suffix(".raw.mid").exists())
+            self.assertEqual(log["metrics"]["arranged"]["locked_notes"],1)
+            self.assertEqual(json.loads(base.with_suffix(".json").read_text())["seed"],1)
+    def test_audio_metrics(self):
+        import wave,struct
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"test.wav"
+            with wave.open(str(path),"wb") as f:
+                f.setnchannels(1);f.setsampwidth(2);f.setframerate(8000)
+                f.writeframes(struct.pack("<4h",0,16384,-16384,32767))
+            m=audio_metrics(path)
+            self.assertGreater(m["peak"],.99)
+            self.assertEqual(m["clipped_fraction"],.25)
     def test_pitch_mask(self):
         allowed=resolve_pitch_allow_set({"scale":"major","root":0})
         self.assertIn(60,allowed)

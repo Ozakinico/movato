@@ -1,15 +1,12 @@
 """Generate MIDI and optionally render with a locally installed GM SoundFont."""
 import argparse
-from dataclasses import asdict
 from pathlib import Path
 import json
 import shutil
-import subprocess
 import time
 from arrangement import arrange
-from midi_io import read_midi,write_midi
-from metrics import summarize
-from performance import shape_performance
+from midi_io import read_midi
+from export_take import save_take
 
 
 def main():
@@ -88,22 +85,9 @@ def main():
         raw=[n for n in read_midi(raw_path) if n.program in generated]
         identity=str(a.checkpoint or "expressive_medium")
     elapsed=time.monotonic()-loaded
-    if not raw:
-        raise RuntimeError("model returned no valid notes")
-    notes=shape_performance(arrange(raw,locked,a.profile),a.bpm,a.profile,a.swing)
-    if not notes:
-        raise RuntimeError("arrangement returned no notes")
-    raw_notes=arrange(raw,locked,"raw",15)
-    write_midi(a.output.with_suffix(".raw.mid"),raw_notes,a.bpm)
-    write_midi(a.output.with_suffix(".mid"),notes,a.bpm)
     revision=getattr(model,"revision",None) if a.backend in ("anticipation","hybrid") else None
-    log={"backend":a.backend,"model":identity,"revision":revision,"seed":a.seed,"bpm_metadata":a.bpm,"profile":a.profile,"swing":a.swing,"max_events":a.max_events,"programs":a.programs,"tracks":a.tracks,"scale":a.scale,"root":a.root,"load_seconds":loaded-start,"generation_seconds":elapsed,"raw_notes":len(raw),"output_notes":len(notes),"metrics":{"raw":summarize(raw_notes),"arranged":summarize(notes)},"notes":[asdict(n) for n in notes]}
-    a.output.with_suffix(".json").write_text(json.dumps(log,indent=2),encoding="utf-8")
-    if a.soundfont:
-        for suffix in (".raw","."):
-            src=a.output.with_suffix(".raw.mid" if suffix==".raw" else ".mid")
-            wav=a.output.with_suffix(".raw.wav" if suffix==".raw" else ".wav")
-            subprocess.run(["fluidsynth","-ni","-g","0.5","-F",str(wav),"-r","44100",str(a.soundfont),str(src)],check=True)
+    metadata={"backend":a.backend,"model":identity,"revision":revision,"seed":a.seed,"max_events":a.max_events,"programs":a.programs,"tracks":a.tracks,"scale":a.scale,"root":a.root,"load_seconds":loaded-start,"generation_seconds":elapsed}
+    log=save_take(a.output,raw,locked,a.bpm,a.profile,a.swing,metadata,a.soundfont)
     print(json.dumps({k:v for k,v in log.items() if k!="notes"},indent=2))
     print("MIDI and JSON:",a.output)
 
