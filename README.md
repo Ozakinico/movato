@@ -43,7 +43,11 @@
 
 ## Phase 2 — embedded model experiment
 
-[実行・試聴手順](prototype/engine2/README.md): Anticipatoryの推論ソースを内蔵し、MIDI-GPTの制御処理とMusicLangの考え方を取り込んだ新しい試聴基盤。既存v0.1も維持。モデル推論・音質は未検証。
+[実行・試聴手順](prototype/engine2/README.md): Anticipatoryの推論ソースを内蔵し、MIDI-GPTの制御処理とMusicLangの考え方を取り込んだ新しい試聴基盤。既存v0.1も維持。Linux CPUで実モデル推論成功（3秒の音楽を4.98秒で生成、最新統合版の性能は別途確認）。音質・Macの実機推論は未検証。
+
+## Phase 1–4 統合試作
+
+[ライブ統合版の実行手順](prototype/engine2/README_LIVE.md) — 指揮開始、カウントイン、直接演奏、SoundFont、学習済みモデルの非同期生成とフォールバック。実機試用前の実装。
 
 ## 状態
 

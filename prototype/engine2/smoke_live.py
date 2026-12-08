@@ -1,0 +1,31 @@
+"""Actual checkpoint continuation smoke; no camera or soundcard needed."""
+import json,time
+from dataclasses import asdict
+from models import Anticipatory
+from events import Event
+from live_controls import Intent
+from live_plan import Planner
+from live import generate
+
+start=time.monotonic()
+model=Anticipatory()
+load=time.monotonic()-start
+p=Planner()
+v=Intent(120.,.45,.5)
+p.begin(10)
+# Known original test phrase, not a claim of user performance or model output.
+p.take(10,v,lambda *_:[Event(0,.4,60,0),Event(.5,.4,64,0),Event(1,.4,67,0)])
+p.direct_hit(11.,38,100)
+p.take(12,v,lambda *_:[Event(0,.4,65,0)])
+req=p.request(v)
+t=time.monotonic()
+notes=generate(model,req,42,(0,32,24))
+elapsed=time.monotonic()-t
+assert notes and all(0<=n.start<req.seconds and n.program in (0,32,24) for n in notes)
+assert p.complete(req,notes)
+phrase=p.take(14,v,lambda *_:[])
+assert phrase.source=="model"
+print(json.dumps({"model":model.revision,"history_seconds":req.history_seconds,
+ "history_notes":len(req.history),"generation_seconds":elapsed,"load_seconds":load,
+ "phrase_seconds":phrase.seconds,"model_notes":len(phrase.notes),
+ "source":phrase.source},indent=2))

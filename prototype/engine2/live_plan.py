@@ -42,6 +42,7 @@ class Planner:
         self.current=None
         self.history=()
         self.history_seconds=0.
+        self.history_origin=0.
         self.direct=[]
         self.pending=None
         self.ready=None
@@ -61,7 +62,19 @@ class Planner:
         if self.boundary is None or self.pending is not None or self.ready is not None:
             return None
         self.sequence+=1
-        req=Request(self.epoch,self.sequence,intent,self.duration(intent),self.history,self.history_seconds)
+        duration=self.duration(intent)
+        # Keep at most six seconds of recent played context; rebase times.
+        window=min(self.history_seconds,6.,max(0.,29.9-duration))
+        cutoff=self.history_seconds-window
+        direct=[replace(n,start=n.start-self.history_origin) for n in self.direct
+                if self.history_origin<=n.start<self.history_origin+self.history_seconds]
+        context=[]
+        for n in self.history+tuple(direct):
+            start=max(n.start,cutoff)
+            end=min(n.end,self.history_seconds)
+            if end>start:
+                context.append(replace(n,start=start-cutoff,duration=end-start))
+        req=Request(self.epoch,self.sequence,intent,duration,tuple(context),window)
         self.pending=req
         return req
 
@@ -81,9 +94,8 @@ class Planner:
 
     def direct_hit(self,now,pitch,velocity):
         if self.current is not None:
-            offset=now-self.current.origin
-            if 0<=offset<self.current.seconds:
-                self.direct.append(Event(offset,min(.12,self.current.seconds-offset),pitch,128,velocity,True))
+            self.direct.append(Event(now,.12,pitch,128,velocity,True))
+            self.direct=self.direct[-256:]
 
     def due(self,now,lookahead=.10):
         return self.boundary is not None and now+lookahead>=self.boundary
@@ -92,9 +104,10 @@ class Planner:
         if not self.due(now):
             return None
         if self.current is not None:
-            self.history=self.current.notes+tuple(self.direct)
+            self.history=self.current.notes
             self.history_seconds=self.current.seconds
-            self.direct=[]
+            self.history_origin=self.current.origin
+            self.direct=[n for n in self.direct if n.start>=self.history_origin]
         duration=self.duration(intent)
         # If stalled for an entire phrase, resume at now instead of flooding overdue audio.
         origin=max(self.boundary,now) if now-self.boundary>duration else self.boundary
@@ -105,6 +118,8 @@ class Planner:
             if (req.epoch==self.epoch and abs(req.intent.energy-intent.energy)<=.40
                 and abs(req.intent.register-intent.register)<=.40
                 and .7<=intent.bpm/req.intent.bpm<=1.43
+                and abs(req.intent.articulation-intent.articulation)<=.40
+                and abs(req.intent.tension-intent.tension)<=.40
                 and req.intent.profile==intent.profile):
                 ratio=duration/req.seconds
                 chosen=Phrase("model",origin,duration,intent,tuple(

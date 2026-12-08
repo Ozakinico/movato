@@ -48,6 +48,9 @@ class Scheduler:
                 _,epoch,at,duration,ch,pitch,vel,ident=cmd
                 if epoch!=self.epoch:
                     continue
+                # None denotes a direct hit at the next available output block.
+                if at is None:
+                    at=start
                 end=at+duration
                 if end<=start:
                     self.late+=1
@@ -115,7 +118,7 @@ class LiveAudio:
 
     def drum(self,pitch,velocity):
         # Schedule immediately; the callback starts it on the next available block.
-        self.scheduler.note(self.stream.time,.12,pitch,128,velocity)
+        self.scheduler.note(None,.12,pitch,128,velocity)
 
     def reset(self):
         self.scheduler.reset()

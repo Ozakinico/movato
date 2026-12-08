@@ -44,14 +44,14 @@ class Anticipatory:
         for n in sorted(history,key=lambda x:x.start)[-128:]:
             if not 0<=n.start<origin:
                 continue
-            t=min(round(origin*TIME_RESOLUTION)-1,round((n.start+origin)*TIME_RESOLUTION))
+            t=min(round(origin*TIME_RESOLUTION)-1,round(n.start*TIME_RESOLUTION))
             d=min(MAX_DUR-1,max(1,round(n.duration*TIME_RESOLUTION)))
             history_tokens.extend([TIME_OFFSET+t,DUR_OFFSET+d,NOTE_OFFSET+n.program*128+n.pitch])
         control=[]
         for n in sorted(locked,key=lambda x:x.start):
             if n.start>=seconds:
                 continue
-            t=min(MAX_TIME-1,round(n.start*TIME_RESOLUTION))
+            t=min(MAX_TIME-1,round((n.start+origin)*TIME_RESOLUTION))
             d=min(MAX_DUR-1,max(1,round(n.duration*TIME_RESOLUTION)))
             control.extend([CONTROL_OFFSET+TIME_OFFSET+t,CONTROL_OFFSET+DUR_OFFSET+d,CONTROL_OFFSET+NOTE_OFFSET+n.program*128+n.pitch])
         # Infill conditioning uses the vendored upstream sampler; locked input is
@@ -63,7 +63,7 @@ class Anticipatory:
         for t,d,n in zip(tokens[::3],tokens[1::3],tokens[2::3]):
             if not NOTE_OFFSET<=n<REST:
                 continue
-            start=(t-TIME_OFFSET)/TIME_RESOLUTION-origin
+            start=(t-TIME_OFFSET-round(origin*TIME_RESOLUTION))/TIME_RESOLUTION
             duration=(d-DUR_OFFSET)/TIME_RESOLUTION
             program,pitch=divmod(n-NOTE_OFFSET,128)
             if 0<=start<seconds and duration>0:

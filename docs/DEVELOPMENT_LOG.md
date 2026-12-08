@@ -74,3 +74,11 @@
 - The actual pinned Stanford model completed the Linux smoke test ([run 48143393604](https://github.com/Ozakinico/movato/actions/runs/48143393604)): 3 seconds of music, 172.47 seconds CPU generation, 34.60 seconds load, 99 raw notes -> 22 arranged notes. This was a real checkpoint, not a heuristic substitute.
 - Review: generation is not realtime-ready, and removing that many notes after sampling suggests controlling congestion inside decoding instead. Added exact-prefix KV reuse with invalidation on history rebase, optional --no-cache, active duplicate/pitched-polyphony and onset limits for non-raw profiles, and four optional torch tests. These are hypotheses, not yet listening-validated improvements.
 - The tenth pass includes code and a static review; a new model smoke and regression run must establish its measured latency and output quality. Prior nine passes and successful prior inference are recorded separately; ten auditory evaluations were not performed.
+
+## Phase 1–4 横断実装（ユーザー依頼）
+
+- 直前のrun 48145024049: Linux/macOS 31件成功、各4件torch依存テストskip。実モデル3秒生成4.975秒、51 raw →43 arranged、モデルロード24.266秒。以前の172.47秒と比べ約34.7倍だが密度制御も変わっており同一生成速度比較ではない。
+- 指揮の準備＋左打点、右4打、演奏中のテンポ推定、役割ゲート、追跡喪失時の扱いを追加。
+- engine2内蔵モデルとSoundFont/PortAudioを接続。生成をワーカーに分離し、遅延時のfallbackを明示。過去のフレーズと直接打撃を最大6秒の文脈として生成に渡す。
+- レビュー: 過去音符の時刻がoriginへ誤加算されていたため修正、直接音の即時発音と再打撃のnote-off、古いモデル結果の破棄、長い履歴の上限、キーボードの独立制御、推論エラー時の再試行間隔を整備。
+- 15件のライブ制御・スケジューラのテストコードと実モデル継続生成スモークを追加。実行結果はGitHub Actionsで確認する。Mac実機・試聴・連続演奏は未検証。

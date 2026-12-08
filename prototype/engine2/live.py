@@ -83,6 +83,7 @@ def main():
     cap=pose=None
     right,left=Strike(),Strike()
     hold_until=-1.
+    retry_at=0.
     model_status="fallback only" if a.fallback_only else "loading model"
     try:
         if not a.keyboard:
@@ -146,6 +147,7 @@ def main():
                         model_status="model ready" if accepted else "model result discarded"
                     except Exception as exc:
                         planner.fail(pending_req)
+                        retry_at=time.monotonic()+2.
                         model_status="MODEL GENERATION FAILED"
                         log.append({"error":repr(exc)})
                         print(model_status,exc)
@@ -159,6 +161,10 @@ def main():
                         audio.drum(pitch,vel)
                         planner.direct_hit(now,pitch,vel)
                         log.append({"direct":result,"time":now,"velocity":vel})
+                controller.tick(now)
+                # Right-hand count has precedence when both downstrokes are seen together.
+                if controller.state=="ARMED" and any(h=="right" for h,_ in hits):
+                    hits=[item for item in hits if item[0]=="right"]
                 for hand,strength in hits:
                     hit(hand,strength)
                 # Schedule the first phrase as soon as cue becomes committed, but never
@@ -173,7 +179,7 @@ def main():
                             audio.schedule(phrase.origin+n.start,n)
                         log.append({"phrase":phrase.source,"origin":phrase.origin,
                             "seconds":phrase.seconds,"intent":vars(phrase.intent),"notes":len(phrase.notes)})
-                    if model is not None and future is None:
+                    if model is not None and future is None and time.monotonic()>=retry_at:
                         req=planner.request(controller.intent)
                         if req is not None:
                             pending_req=req
@@ -207,6 +213,7 @@ def main():
                     controller.set_mode({"auto":"conduct","conduct":"drums","drums":"auto"}[controller.mode])
                 if a.keyboard:
                     now=time.monotonic()
+                    controller.tick(now)
                     if key==ord("a"):
                         controller.arm(now)
                     if key==32:
@@ -215,6 +222,18 @@ def main():
                         hit("left",.8)
                     if key in (ord("1"),ord("2"),ord("3")):
                         controller.intent=replace(controller.intent,energy={ord("1"):.15,ord("2"):.5,ord("3"):.9}[key])
+                # These independent debug controls are also available with a camera.
+                v=controller.intent
+                if key in (ord("h"),ord("j")):
+                    controller.intent=replace(v,register=clamp(v.register+(.1 if key==ord("h") else -.1)))
+                if key in (ord("u"),ord("i")):
+                    controller.intent=replace(v,tension=clamp(v.tension+(.1 if key==ord("u") else -.1)))
+                if key in (ord("o"),ord("p")):
+                    controller.intent=replace(v,articulation=clamp(v.articulation+(.1 if key==ord("o") else -.1)))
+                if key==ord("g"):
+                    controller.intent=replace(v,swing=.15 if v.swing==0 else 0.)
+                if key in (ord("+"),ord("="),ord("-")):
+                    controller.intent=replace(v,bpm=clamp(v.bpm+(4 if key!=ord("-") else -4),43.,210.))
     finally:
         if pose is not None: pose.close()
         if cap is not None: cap.release()

@@ -55,7 +55,7 @@ class Controller:
             raise ValueError("invalid mode")
         self.mode=mode
 
-    def update(self,now,tracked,ready=False,spread=.5,height=.5,gate=False):
+    def update(self,now,tracked,ready=False,spread=None,height=None,gate=False):
         if not tracked:
             if self.state!="PERFORMING":
                 self.reset()
@@ -91,8 +91,8 @@ class Controller:
             alpha=1-math.exp(-dt/.32)
             self.last_motion=now
             v=self.intent
-            self.intent=Intent(v.bpm,v.energy+(clamp(spread)-v.energy)*alpha,
-                v.register+(clamp(height)-v.register)*alpha,v.swing,v.articulation,v.tension)
+            self.intent=Intent(v.bpm,v.energy+(clamp(spread)-v.energy)*alpha if spread is not None else v.energy,
+                v.register+(clamp(height)-v.register)*alpha if height is not None else v.register,v.swing,v.articulation,v.tension)
 
     def cue(self,now,hand="right"):
         if self.state not in ("ARMED","COUNT_IN"):

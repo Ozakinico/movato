@@ -1,0 +1,40 @@
+# Integrated live experiment (Phase 1–4)
+
+2026-12-09. 既存の v0.1 とオフライン engine2 を維持。新しい live.py は Anticipatory の内部推論、身体認識、SoundFont 発音を接続する研究用実装。リアルタイム性能・操作感・音質はMac実機で検証する必要がある。
+
+## Mac 起動
+
+Python 3.11、Homebrew、使用許諾を確認済みのGM SoundFont (.sf2) を用意する。既存 engine2 の venv を利用可能。
+
+```sh
+cd ~/movato
+git pull --ff-only
+cd prototype/engine2
+python3.11 -m venv .venv
+source .venv/bin/activate
+brew install fluid-synth
+python -m pip install -r requirements-live.txt
+python -m unittest -v
+python live.py --soundfont "/path/to/your.sf2"
+```
+
+実ファイルのパスを指定。最初は低音量にする。カメラを使わない場合は `--keyboard`。モデルをダウンロード済みなら `--offline`。MPSを試す場合 `--device mps`（速度・互換性未確認）。モデルなしの動作検証は `--fallback-only`。WindowsはPython/FluidSynth/PortAudioの実機セットアップが別途必要。
+
+## 操作
+
+- 無音待機。両手を肩より上で構えるとARMED。右手4打→次拍開始、または左手の下向き打点→開始（後者は初期BPM、デフォルト108、--bpmで変更）。カウント中の音はなし。
+- 演奏中は右キック、左スネア。左手を上・外側に一定時間構えると、右手の拍をテンポ制御と解釈する仮の役割ゲート。Cで auto / conduct / drums を切り替え可能。
+- 両手の広がり→エネルギー、手の高さ→音域。打撃直後の連続制御は抑制。認識喪失時は新規ジェスチャーを止め、演奏中の曲は保持。
+- キーボード: Aで準備、SPACEで右打撃、Sで左打撃、1/2/3でエネルギー。+/- BPM、H/J 音域、U/I 緊張、O/P アーティキュレーション、G スウィング、C 役割、R 停止、Q/Esc 終了。カメラ時の音域は動きで上書きされる。
+- モデルは起動時に別スレッドでロード。開始合図で音楽を開始し、AIが間に合わなければ従来v0.1をSoundFontで発音する。画面とログに model / fallback を区別して明示。生成結果は次の小節境界で採用し、大きな条件変化・リセット後の古い結果は破棄する。1小節単位がデフォルト。--bars 2 または 4 で比較できる。
+- モデルには最大6秒の直前フレーズと直接打撃を文脈として渡す。生成ドラムは許可しない。直接音は生成を待たず、次のオーディオブロックで発音。モデルのBPMは誘導であり厳密な拍子保証はない。テンポ変更は将来のフレーズ境界に反映し、確定音を巻き戻さない。
+
+## 評価
+
+画面に認識状態、BPM、エネルギー、音域、モデル状態、AI/fallback小節数、音声フラグ・遅延イベント数を表示。終了時 auditions/live.json に状態・直接打撃・フレーズの出所を保存。映像は記録しない。音源、テンポ追従、指揮／打撃の誤判定、生成比率、音の連続性を確認する。Pythonのオーディオコールバックは製品版のリアルタイム安全性を保証しない。FluidSynthの内部バッファもあるため、イベント配置はサンプル位置指定だが実際の発音遅延・精度は別途測定する。終了時に実行中の推論が完了するまでPythonプロセスが残ることがある。
+
+外部依存: pyFluidSynth 1.4.0 (LGPL系、配布時に原文と同梱物を確認) / FluidSynth。SoundFont自体は同梱・配布しない。参照 https://pypi.org/project/pyfluidsynth/1.4.0/ 、https://formulae.brew.sh/formula/fluid-synth 。他のライセンスはTHIRD_PARTY.md参照。
+
+## 残る課題
+
+実機の動作確認、リアルタイム推論、遅延と誤認識測定、フレーズ間の和声の連続性、制御軸の聴覚的独立性、旋律直接入力、自然な終了合図、完全な保存・再生、研究評価。モデル準備が間に合わない場合はフォールバックであり、学習済みモデルのみで常時生成できるとは主張しない。
