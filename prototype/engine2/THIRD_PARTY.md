@@ -12,3 +12,5 @@
 Upstream license texts retained in vendor/licenses/. No third-party pretrained weights, music corpus, or sample assets in this repository. Dependencies and weights remain subject to their own terms. Research use and commercial distribution require separate assessment.
 
 Research citation: Thickstun, Hall, Donahue, Liang (2023), Anticipatory Music Transformer, arXiv:2306.08620. MIDI-GPT: arXiv:2501.17011. No claims of originality for incorporated source.
+
+- Optional sfizz library: https://github.com/sfztools/sfizz/tree/1.2.3 (BSD 2-Clause). Only C API bindings implemented; no library binary or upstream source copied. Audit bundled dependencies before redistribution. Sample packs require independent license review.

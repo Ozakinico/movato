@@ -50,7 +50,11 @@ def generate(model,req,seed,programs):
 
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument("--soundfont",type=Path,required=True)
+    p.add_argument("--soundfont",type=Path)
+    p.add_argument("--bank",type=Path,help="optional SFZ patch manifest")
+    p.add_argument("--sfizz-lib",type=Path,help="native sfizz 1.2.3 shared library")
+    p.add_argument("--quality",choices=("light","balanced","cinematic"),default="light")
+    p.add_argument("--max-sfz",type=int,choices=range(1,9),default=3)
     p.add_argument("--device",choices=("cpu","mps"),default="cpu")
     p.add_argument("--offline",action="store_true")
     p.add_argument("--fallback-only",action="store_true")
@@ -64,8 +68,10 @@ def main():
     p.add_argument("--rate",type=int,default=48000)
     p.add_argument("--log",type=Path,default=Path("auditions/live.json"))
     a=p.parse_args()
-    if not a.soundfont.is_file() or not 43<=a.bpm<=210 or len(set(a.programs))!=3 or any(not 0<=n<128 for n in a.programs):
-        p.error("existing licensed GM SF2, BPM 43–210, three distinct pitched programs required")
+    if (a.soundfont is not None and not a.soundfont.is_file()) or not (a.soundfont or a.bank) or not 43<=a.bpm<=210 or len(set(a.programs))!=3 or any(not 0<=n<128 for n in a.programs):
+        p.error("licensed SF2 and/or SFZ bank, BPM 43–210, three distinct pitched programs required")
+    from audio_bank import read_bank
+    patches=read_bank(a.bank) if a.bank else {}
     import cv2
     import numpy as np
     controller=Controller(a.bpm)
@@ -94,7 +100,8 @@ def main():
             cap.set(cv2.CAP_PROP_FRAME_WIDTH,640)
             cap.set(cv2.CAP_PROP_FRAME_HEIGHT,480)
             pose=mp.solutions.pose.Pose(model_complexity=0,min_detection_confidence=.6,min_tracking_confidence=.6)
-        with LiveAudio(a.soundfont,a.programs,a.rate,a.block) as audio:
+        with LiveAudio(a.soundfont,a.programs,a.rate,a.block,quality=a.quality,patches=patches,sfizz_lib=a.sfizz_lib,max_sfz=a.max_sfz) as audio:
+            log.append({"audio_quality":a.quality,"sfz_programs":[p for p in (*a.programs,128) if p in patches]})
             while True:
                 hits=[]
                 now=time.monotonic()
@@ -195,14 +202,16 @@ def main():
                     f"Input {controller.mode} / {'conducting' if controller.conducting else 'drums'}",
                     f"Model {model_status} | AI {planner.model_phrases} | fallback {planner.fallback_phrases}",
                     f"Playing {planner.current.source if planner.current else '-'} | flags {audio.flags} | late {audio.scheduler.late}",
+                    f"Audio {a.quality} | callback {100*audio.callback_load:.0f}% | peak {audio.synth.peak:.2f}",
                     "A arm | SPACE kick/count | S snare/left cue | C roles | R reset | Q quit" if a.keyboard else
                     "Raise hands; 4 right taps OR left downbeat | C roles | R reset | Q quit"]
-                cv2.rectangle(image,(0,0),(image.shape[1],155),(22,22,22),-1)
+                cv2.rectangle(image,(0,0),(image.shape[1],180),(22,22,22),-1)
                 for i,line in enumerate(lines):
                     cv2.putText(image,line,(8,20+25*i),cv2.FONT_HERSHEY_SIMPLEX,.45,(238,238,238),1,cv2.LINE_AA)
                 cv2.imshow("movato / integrated live",image)
                 key=cv2.waitKey(1)&255
                 if key in (ord("q"),27):
+                    log.append({"audio_flags":audio.flags,"callback_peak":audio.callback_peak,"audio_peak":audio.synth.peak,"clipped_blocks":audio.synth.clipped_blocks,"late_events":audio.scheduler.late})
                     break
                 if key==ord("r"):
                     controller.reset()

@@ -82,23 +82,16 @@ class Scheduler:
 
 
 class LiveAudio:
-    def __init__(self,soundfont,programs,rate=48000,block=256):
-        import numpy as np
+    def __init__(self,soundfont,programs,rate=48000,block=256,*,quality="light",patches=None,sfizz_lib=None,max_sfz=3):
         import sounddevice as sd
-        import fluidsynth
-        self.np=np
+        from audio_bank import Bank
         self.rate=rate
         self.scheduler=Scheduler(rate,programs)
-        self.synth=fluidsynth.Synth(gain=.32,samplerate=float(rate),channels=16)
+        self.synth=Bank(soundfont,self.scheduler.channels,rate,block,quality,patches,sfizz_lib,max_sfz)
+        self.flags=0
+        self.callback_load=0.
+        self.callback_peak=0.
         try:
-            sfid=self.synth.sfload(str(soundfont))
-            if sfid<0:
-                raise RuntimeError("SoundFont could not be loaded")
-            for program,ch in self.scheduler.channels.items():
-                bank,preset=(128,0) if program==128 else (0,program)
-                if self.synth.program_select(ch,sfid,bank,preset)!=0:
-                    raise RuntimeError(f"SoundFont is missing GM program {program}")
-            self.flags=0
             self.stream=sd.OutputStream(samplerate=rate,channels=2,dtype="float32",
                 blocksize=block,latency="low",callback=self.callback)
         except BaseException:
@@ -106,11 +99,15 @@ class LiveAudio:
             raise
 
     def callback(self,outdata,frames,timing,status):
+        begin=time.perf_counter()
         if status:
             self.flags+=1
         def write(a,b,samples):
-            outdata[a:b]=self.np.asarray(samples,dtype=self.np.float32).reshape(-1,2)/32768.
+            outdata[a:b]=samples
         self.scheduler.block(timing.outputBufferDacTime,frames,self.synth,write)
+        load=(time.perf_counter()-begin)*self.rate/max(1,frames)
+        self.callback_load=.95*self.callback_load+.05*load
+        self.callback_peak=max(self.callback_peak,load)
 
     def schedule(self,at,note):
         target=self.stream.time+(at-time.monotonic())

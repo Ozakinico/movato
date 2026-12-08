@@ -14,3 +14,8 @@ auditions/
 *.pth
 *.sf2
 *.sf3
+
+*.sf2
+*.sfz
+*.flac
+prototype/engine2/samples/

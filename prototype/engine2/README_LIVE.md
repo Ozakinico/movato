@@ -38,3 +38,23 @@ python live.py --soundfont "/path/to/your.sf2"
 ## 残る課題
 
 実機の動作確認、リアルタイム推論、遅延と誤認識測定、フレーズ間の和声の連続性、制御軸の聴覚的独立性、旋律直接入力、自然な終了合図、完全な保存・再生、研究評価。モデル準備が間に合わない場合はフォールバックであり、学習済みモデルのみで常時生成できるとは主張しない。
+
+## 音源の軽量・高品質モード
+
+標準は `--quality light`。従来の `--soundfont` 単独起動も可能。高品質SFZを利用するときは、sfizz 1.2.3 の共有ライブラリを別途ビルドまたは用意する。公式ビルド手順: https://www.sfz.tools/sfizz/development/build/ 。
+
+```sh
+git clone --recursive --branch 1.2.3 https://github.com/sfztools/sfizz.git
+cmake -S sfizz -B sfizz/build -DCMAKE_BUILD_TYPE=Release -DSFIZZ_SHARED=ON -DSFIZZ_JACK=OFF -DSFIZZ_RENDER=OFF
+cmake --build sfizz/build --config Release -j 2
+find sfizz/build -name 'libsfizz*.dylib'
+```
+
+`bank.example.json` を別名でコピーし、実際のSFZへのパスを設定する（例は架空パスであり音源同梱ではない）。GM program 48の弦などを指定して実験する。
+
+```sh
+python live.py --soundfont /path/to/gm.sf2 --bank /path/to/my-bank.json --sfizz-lib /path/to/libsfizz.dylib --programs 48 32 60 --quality balanced
+python smoke_audio_bank.py --sfizz-lib /path/to/libsfizz.dylib
+```
+
+--programs の選択楽器だけを読み込む。未指定プログラム（ドラム含む）はSF2を使用。全音色にSFZがあればSF2不要。--max-sfz は既定3。コールバック負荷・クリッピング回数を確認。sfizzビルドと音声出力は未実機検証。詳細は [音響設計](../../docs/AUDIO_QUALITY.md)。

@@ -31,6 +31,7 @@
 | [RESEARCH](docs/RESEARCH.md) | 研究目的・仮説・評価方法・関連研究候補 |
 | [ROADMAP](docs/ROADMAP.md) | 開発計画・検証ゲート |
 | [DECISIONS](docs/DECISIONS.md) | 決定事項と未決事項・議論の経緯 |
+| [AUDIO_QUALITY](docs/AUDIO_QUALITY.md) | 軽量性優先・映画音楽相当の音響目標・音源設計 |
 | [AGENTS](AGENTS.md) | AI開発エージェントへの指示 |
 
 ## Phase 1 プロトタイプ

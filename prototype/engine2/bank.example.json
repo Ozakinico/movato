@@ -1,0 +1,6 @@
+{
+  "sfz": {
+    "48": {"path": "samples/strings/ensemble.sfz", "gain": 0.45, "pan": -0.2},
+    "60": {"path": "samples/brass/horn.sfz", "gain": 0.55, "pan": 0.15}
+  }
+}
