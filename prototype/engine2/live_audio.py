@@ -27,10 +27,14 @@ class Scheduler:
         self.epoch+=1
         self.commands.put(("reset",self.epoch))
 
-    def note(self,at,duration,pitch,program,velocity):
+    def note(self,at,duration,pitch,program,velocity,style=None):
         if program not in self.channels or duration<=0:
             return
-        self.commands.put(("note",self.epoch,at,duration,self.channels[program],pitch,velocity,next(self.ids)))
+        self.commands.put(("note",self.epoch,at,duration,self.channels[program],pitch,velocity,next(self.ids),style))
+
+    def expression(self,program,number,value):
+        if program in self.channels and program!=128:
+            self.commands.put(("cc",self.epoch,self.channels[program],number,value))
 
     def block(self,start,frames,synth,write):
         # start and event times share PortAudio stream/DAC clock.
@@ -44,8 +48,14 @@ class Scheduler:
                 self.active.clear()
                 for ch in self.channels.values():
                     synth.all_sounds_off(ch)
+                if hasattr(synth,"reset_room"):
+                    synth.reset_room()
+            elif cmd[0]=="cc":
+                _,epoch,ch,number,value=cmd
+                if epoch==self.epoch:
+                    synth.cc(ch,number,value)
             else:
-                _,epoch,at,duration,ch,pitch,vel,ident=cmd
+                _,epoch,at,duration,ch,pitch,vel,ident,style=cmd
                 if epoch!=self.epoch:
                     continue
                 # None denotes a direct hit at the next available output block.
@@ -58,12 +68,12 @@ class Scheduler:
                 if at<start:
                     self.late+=1
                     at=start
-                heapq.heappush(self.events,(at,1,ident,ch,pitch,vel))
-                heapq.heappush(self.events,(end,0,ident,ch,pitch,0))
+                heapq.heappush(self.events,(at,1,ident,ch,pitch,vel,style))
+                heapq.heappush(self.events,(end,0,ident,ch,pitch,0,None))
         pos=0
         end=start+frames/self.rate
         while self.events and self.events[0][0]<end:
-            at,on,ident,ch,pitch,vel=heapq.heappop(self.events)
+            at,on,ident,ch,pitch,vel,style=heapq.heappop(self.events)
             offset=max(pos,min(frames,round((at-start)*self.rate)))
             if offset>pos:
                 write(pos,offset,synth.get_samples(offset-pos))
@@ -72,6 +82,8 @@ class Scheduler:
             if on:
                 if key in self.active:
                     synth.noteoff(ch,pitch)
+                if style is not None:
+                    synth.articulate(ch,style,not any(c==ch for c,_ in self.active if (c,_)!=key))
                 self.active[key]=ident
                 synth.noteon(ch,pitch,vel)
             elif self.active.get(key)==ident:
@@ -109,9 +121,14 @@ class LiveAudio:
         self.callback_load=.95*self.callback_load+.05*load
         self.callback_peak=max(self.callback_peak,load)
 
-    def schedule(self,at,note):
+    def schedule(self,at,note,style=None):
         target=self.stream.time+(at-time.monotonic())
-        self.scheduler.note(target,note.duration,note.pitch,note.program,note.velocity)
+        self.scheduler.note(target,note.duration,note.pitch,note.program,note.velocity,style)
+
+    def expression(self,values):
+        for program in self.scheduler.programs:
+            for number,value in zip((1,11),values):
+                self.scheduler.expression(program,number,value)
 
     def drum(self,pitch,velocity):
         # Schedule immediately; the callback starts it on the next available block.

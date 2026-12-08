@@ -58,3 +58,7 @@ python smoke_audio_bank.py --sfizz-lib /path/to/libsfizz.dylib
 ```
 
 --programs の選択楽器だけを読み込む。未指定プログラム（ドラム含む）はSF2を使用。全音色にSFZがあればSF2不要。--max-sfz は既定3。コールバック負荷・クリッピング回数を確認。sfizzビルドと音声出力は未実機検証。詳細は [音響設計](../../docs/AUDIO_QUALITY.md)。
+
+## 自動奏法・演奏表現
+
+bank.example.json の keyswitches は説明用の仮番号であり、特定の実音源に対応しない。実際のSFZを確認して sw_last（ラッチ式）キーと playable 範囲、default_style を指定する。CC1/11 の対応を確認した音源だけ expression_cc に設定する。未指定SFZは通常奏法、SF2は音価・アクセントによる近似。対応する実音源では長さ・前後の旋律・エネルギー・アーティキュレーションから staccato/pizzicato/legato 等を選択。チャンネルに別の音が鳴っている間は切り替えを保留。ドラム・確定音の音符データは変更しない。表現CCは最大10Hzで平滑化する。balanced/cinematic は共有の短いステレオルーム（映画音楽のホールを保証しない）を使う。Lightは共有ルームなし。ログに要求奏法・切替実績・保留数を記録。実サンプルでの聴感・ネイティブ動作は要検証。

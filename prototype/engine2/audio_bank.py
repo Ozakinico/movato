@@ -1,7 +1,7 @@
 """Optional native SFZ instruments, lightweight GM fallback, shared float mix.
 No native library is loaded until a bank using it is opened. No sample assets bundled.
 """
-from dataclasses import dataclass
+from dataclasses import dataclass,field
 from pathlib import Path
 import ctypes as C
 from ctypes.util import find_library
@@ -31,6 +31,10 @@ class Patch:
     path: Path
     gain: float=.6
     pan: float=0.
+    keyswitches: dict=field(default_factory=dict)
+    default_style: str="normal"
+    playable: tuple=(0,127)
+    expression_cc: tuple=()
 
 
 def read_bank(path):
@@ -44,14 +48,30 @@ def read_bank(path):
         program=int(key)
         if not 0<=program<=128 or str(program)!=key or program in patches:
             raise ValueError("invalid or duplicate GM program")
-        if not isinstance(value,dict) or not set(value)<= {"path","gain","pan"} or "path" not in value:
+        if not isinstance(value,dict) or not set(value)<= {"path","gain","pan","keyswitches","default_style","playable","expression_cc"} or "path" not in value:
             raise ValueError("patch requires path, optional gain/pan")
         p=(path.parent/value["path"]).resolve()
         gain=float(value.get("gain",.6))
         pan=float(value.get("pan",0.))
         if p.suffix.lower()!=".sfz" or not p.is_file() or not 0<gain<=1 or not -1<=pan<=1:
             raise ValueError(f"invalid SFZ patch {key}: {p}")
-        patches[program]=Patch(p,gain,pan)
+        from playing import STYLES
+        switches=value.get("keyswitches",{})
+        playable=tuple(value.get("playable",[0,127]))
+        default=value.get("default_style","normal")
+        cc=tuple(value.get("expression_cc",[]))
+        if (len(playable)!=2 or any(type(x) is not int for x in playable)
+            or not 0<=playable[0]<=playable[1]<=127):
+            raise ValueError("invalid playable range")
+        if (not isinstance(switches,dict) or any(k not in STYLES or type(v) is not int or not 0<=v<=127
+            or playable[0]<=v<=playable[1] for k,v in switches.items())
+            or len(set(switches.values()))!=len(switches)
+            or (switches and default not in switches) or default not in STYLES
+            or any(type(n) is not int or n not in (1,11) for n in cc)
+            or len(set(cc))!=len(cc)
+            or (program==128 and (switches or cc))):
+            raise ValueError("invalid latching keyswitch/default/expression mapping")
+        patches[program]=Patch(p,gain,pan,switches,default,playable,cc)
     return patches
 
 
@@ -96,6 +116,8 @@ class SfizzVoice:
         import os
         import numpy as np
         self.lib=lib
+        self.patch=patch
+        self.style=None
         self.handle=lib.sfizz_create_synth()
         if not self.handle:
             raise RuntimeError("sfizz_create_synth failed")
@@ -114,7 +136,22 @@ class SfizzVoice:
             self.close()
             raise
 
+    def articulate(self,style):
+        if not self.patch.keyswitches:
+            return False
+        style=style if style in self.patch.keyswitches else self.patch.default_style
+        if style==self.style:
+            return False
+        key=self.patch.keyswitches[style]
+        # Explicitly latching sw_last patch; never guess a momentary keyswitch.
+        self.lib.sfizz_send_note_on(self.handle,0,key,64)
+        self.lib.sfizz_send_note_off(self.handle,0,key,0)
+        self.style=style
+        return True
+
     def noteon(self,pitch,velocity):
+        if self.style is None:
+            self.articulate(self.patch.default_style)
         self.lib.sfizz_send_note_on(self.handle,0,pitch,velocity)
 
     def noteoff(self,pitch):
@@ -125,6 +162,7 @@ class SfizzVoice:
 
     def reset(self):
         self.lib.sfizz_all_sound_off(self.handle)
+        self.style=None
 
     def mix(self,out,frames):
         self.lib.sfizz_render_block(self.handle,self.pointers,2,frames)
@@ -151,6 +189,10 @@ class Bank:
         self.mode=quality
         self.peak=0.
         self.clipped_blocks=0
+        self.switches=0
+        self.deferred_switches=0
+        from room import Room
+        self.room=Room(rate,block,{"light":0.,"balanced":.10,"cinematic":.18}[quality])
         try:
             sf2_channels={p:c for p,c in channels.items() if p not in patches}
             if sf2_channels:
@@ -158,7 +200,7 @@ class Bank:
                 if soundfont is None or not Path(soundfont).is_file():
                     raise ValueError("a GM SoundFont is required for programs without an SFZ patch")
                 opts={"synth.polyphony":q.voices,"synth.cpu-cores":1,
-                      "synth.chorus.active":q.chorus,"synth.reverb.active":1,
+                      "synth.chorus.active":q.chorus,"synth.reverb.active":int(quality=="light"),
                       "synth.reverb.level":q.reverb,"synth.reverb.room-size":.45,
                       "synth.reverb.damp":.5,"synth.dynamic-sample-loading":1}
                 self.fluid=fluidsynth.Synth(gain=q.gain,samplerate=float(rate),channels=16,**opts)
@@ -169,6 +211,11 @@ class Bank:
                     bank,preset=(128,0) if p==128 else (0,p)
                     if self.fluid.program_select(c,sfid,bank,preset)!=0:
                         raise RuntimeError(f"SoundFont is missing GM program {p}")
+                    # Simple orchestral seating by family; no forced stereo widening.
+                    if p!=128:
+                        from playing import family
+                        pan={"strings":45,"brass":80,"winds":70,"bass":64,"keys":58,"guitar":78}.get(family(p),64)
+                        self.fluid.cc(c,10,pan)
             if patches:
                 lib=sfizz_library(sfizz_lib)
                 for p,patch in patches.items():
@@ -176,6 +223,17 @@ class Bank:
         except BaseException:
             self.delete()
             raise
+
+    def articulate(self,ch,style,can_switch=True):
+        if ch in self.sfz:
+            voice=self.sfz[ch]
+            if not can_switch and style!=voice.style:
+                self.deferred_switches+=1
+                return
+            self.switches+=int(voice.articulate(style))
+
+    def reset_room(self):
+        self.room.reset()
 
     def noteon(self,ch,pitch,velocity):
         if ch in self.sfz:
@@ -191,8 +249,9 @@ class Bank:
 
     def cc(self,ch,number,value):
         if ch in self.sfz:
-            self.sfz[ch].cc(number,value)
-        elif self.fluid is not None:
+            if number in self.sfz[ch].patch.expression_cc:
+                self.sfz[ch].cc(number,value)
+        elif self.fluid is not None and ch!=9 and number==11:
             self.fluid.cc(ch,number,value)
 
     def all_sounds_off(self,ch):
@@ -210,6 +269,7 @@ class Bank:
             out*=1/32768.
         for voice in self.sfz.values():
             voice.mix(out,frames)
+        self.room.process(out)
         peak=float(self.np.max(self.np.abs(out))) if frames else 0.
         self.peak=max(self.peak,peak)
         if peak>.98:

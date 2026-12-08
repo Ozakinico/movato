@@ -1,6 +1,14 @@
 {
   "sfz": {
-    "48": {"path": "samples/strings/ensemble.sfz", "gain": 0.45, "pan": -0.2},
+    "48": {
+      "path": "samples/strings/ensemble.sfz",
+      "gain": 0.45,
+      "pan": -0.2,
+      "playable": [48, 88],
+      "keyswitches": {"sustain": 24, "staccato": 25, "pizzicato": 26},
+      "default_style": "sustain",
+      "expression_cc": [1, 11]
+    },
     "60": {"path": "samples/brass/horn.sfz", "gain": 0.55, "pan": 0.15}
   }
 }

@@ -10,6 +10,8 @@ from events import Event
 from live_controls import Controller, Intent, clamp
 from live_plan import Planner
 from live_audio import LiveAudio
+from playing import plan_playing,ExpressionThrottle
+from collections import Counter
 
 # Preserve and reuse ONLY the motion probe and fallback from movato, not melo.
 PHASE1=Path(__file__).resolve().parent.parent/"phase1"
@@ -90,6 +92,7 @@ def main():
     right,left=Strike(),Strike()
     hold_until=-1.
     retry_at=0.
+    expression=ExpressionThrottle()
     model_status="fallback only" if a.fallback_only else "loading model"
     try:
         if not a.keyboard:
@@ -182,10 +185,13 @@ def main():
                         fallback=Fallback(a.seed,a.programs)
                     if planner.due(now):
                         phrase=planner.take(now,controller.intent,fallback)
-                        for n in phrase.notes:
-                            audio.schedule(phrase.origin+n.start,n)
+                        played=plan_playing(phrase.notes,phrase.intent,patches)
+                        for item in played:
+                            n=item.note
+                            audio.schedule(phrase.origin+n.start,n,item.style)
                         log.append({"phrase":phrase.source,"origin":phrase.origin,
-                            "seconds":phrase.seconds,"intent":vars(phrase.intent),"notes":len(phrase.notes)})
+                            "seconds":phrase.seconds,"intent":vars(phrase.intent),"notes":len(played),
+                            "articulations":dict(Counter(x.style for x in played))})
                     if model is not None and future is None and time.monotonic()>=retry_at:
                         req=planner.request(controller.intent)
                         if req is not None:
@@ -193,9 +199,14 @@ def main():
                             future=worker.submit(generate,model,req,(a.seed+req.sequence)%2**32,tuple(a.programs))
                             model_status="generating"
                     controller.tick(time.monotonic())
+                    if controller.state=="PERFORMING":
+                        values=expression.update(now,controller.intent)
+                        if values is not None:
+                            audio.expression(values)
                 elif planner.boundary is not None:
                     planner.reset()
                     audio.reset()
+                    expression.reset()
                 v=controller.intent
                 lines=[f"movato / live engine2  {controller.state}  {len(controller.taps)}/4",
                     f"BPM {v.bpm:.1f} | {v.profile} | energy {v.energy:.2f} | register {v.register:.2f}",
@@ -211,12 +222,13 @@ def main():
                 cv2.imshow("movato / integrated live",image)
                 key=cv2.waitKey(1)&255
                 if key in (ord("q"),27):
-                    log.append({"audio_flags":audio.flags,"callback_peak":audio.callback_peak,"audio_peak":audio.synth.peak,"clipped_blocks":audio.synth.clipped_blocks,"late_events":audio.scheduler.late})
+                    log.append({"audio_flags":audio.flags,"callback_peak":audio.callback_peak,"audio_peak":audio.synth.peak,"clipped_blocks":audio.synth.clipped_blocks,"articulation_switches":audio.synth.switches,"deferred_switches":audio.synth.deferred_switches,"late_events":audio.scheduler.late})
                     break
                 if key==ord("r"):
                     controller.reset()
                     planner.reset()
                     audio.reset()
+                    expression.reset()
                     right,left=Strike(),Strike()
                 if key==ord("c"):
                     controller.set_mode({"auto":"conduct","conduct":"drums","drums":"auto"}[controller.mode])
