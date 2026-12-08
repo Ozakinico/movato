@@ -41,6 +41,10 @@
 
 [音楽生成v0.1の実行・試聴手順](prototype/phase1/README_music.md) — 4打で生成音楽を開始。カメラ無しのWAV/JSON試聴も可能。製品版ではない。
 
+## Phase 2 — embedded model experiment
+
+[実行・試聴手順](prototype/engine2/README.md): Anticipatoryの推論ソースを内蔵し、MIDI-GPTの制御処理とMusicLangの考え方を取り込んだ新しい試聴基盤。既存v0.1も維持。モデル推論・音質は未検証。
+
 ## 状態
 
 2026-12-09 JST: Phase 1のMac試用（ユーザー報告）を受けPhase 2を並行開始。生成アルゴリズム・身体連動の試作を追加。製品版エンジン、実機性能検証、先行研究との差分確定は未実施。技術候補・数値目標・評価計画は仮案であり、実測や研究指導に基づき更新する。名称・商標・ライセンスも未確定。

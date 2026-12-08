@@ -1,0 +1,64 @@
+import tempfile
+import unittest
+from pathlib import Path
+from events import Event
+from arrangement import arrange, collision_cost
+from midi_io import write_midi, read_midi
+from vendor.midigpt_controls import resolve_pitch_allow_set, pitch_shape_weight, rhythm_grid_weight
+
+
+class EngineTests(unittest.TestCase):
+    def test_invalid(self):
+        with self.assertRaises(ValueError):
+            Event(float("nan"),1,60,0)
+    def test_locked_exact(self):
+        locked=Event(.137,.479,61,0,93,True)
+        duplicate=Event(.14,.4,61,0,72)
+        self.assertEqual(arrange([duplicate],[locked]),[locked])
+    def test_pad_shorter_and_quieter(self):
+        n=Event(0,3,62,89,100)
+        x=arrange([n],profile="drive")[0]
+        self.assertLess(x.duration,1)
+        self.assertLess(x.velocity,60)
+    def test_close_low_notes(self):
+        a=Event(0,1,43,32,90,True)
+        b=Event(0,1,44,0,80)
+        out=arrange([b],[a])
+        self.assertIn(a,out)
+        self.assertFalse(any(collision_cost(a,n)>2.4 for n in out if n!=a))
+    def test_raw_keeps_dissonance(self):
+        a=Event(0,1,43,32,90)
+        b=Event(0,1,44,0,80)
+        self.assertEqual(len(arrange([a,b],profile="raw")),2)
+    def test_program_cap(self):
+        notes=[Event(0,1,60,p) for p in range(10)]
+        self.assertLessEqual(len({n.program for n in arrange(notes,max_programs=3)}),3)
+    def test_drums_preserved(self):
+        n=Event(0,.1,36,128,112,True)
+        self.assertEqual(arrange([], [n]),[n])
+    def test_midi_roundtrip(self):
+        notes=[Event(.137,.479,61,0,93),Event(.24,.08,36,128,110)]
+        with tempfile.TemporaryDirectory() as tmp:
+            path=Path(tmp)/"test.mid"
+            write_midi(path,notes,108)
+            out=read_midi(path)
+            self.assertEqual(len(out),len(notes))
+            for a,b in zip(notes,out):
+                self.assertEqual((a.pitch,a.program,a.velocity),(b.pitch,b.program,b.velocity))
+                self.assertAlmostEqual(a.start,b.start,places=3)
+                self.assertAlmostEqual(a.duration,b.duration,places=3)
+    def test_pitch_mask(self):
+        allowed=resolve_pitch_allow_set({"scale":"major","root":0})
+        self.assertIn(60,allowed)
+        self.assertNotIn(61,allowed)
+    def test_pitch_shape(self):
+        shape={"type":"normal","mean":60,"std":12}
+        self.assertGreater(pitch_shape_weight(shape,60),pitch_shape_weight(shape,84))
+    def test_rhythm_soft_grid(self):
+        grid={"unit":"eighth","strength":.6}
+        self.assertEqual(rhythm_grid_weight(grid,12,6),1.)
+        self.assertAlmostEqual(rhythm_grid_weight(grid,12,5),.4)
+
+
+if __name__=="__main__":
+    unittest.main()

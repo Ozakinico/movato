@@ -8,3 +8,9 @@ build/
 *.mid
 
 auditions/
+
+*.safetensors
+*.pt
+*.pth
+*.sf2
+*.sf3

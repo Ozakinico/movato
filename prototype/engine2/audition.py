@@ -1,0 +1,71 @@
+"""Generate MIDI and optionally render with a locally installed GM SoundFont."""
+import argparse
+from dataclasses import asdict
+from pathlib import Path
+import json
+import shutil
+import subprocess
+import time
+from arrangement import arrange
+from midi_io import read_midi,write_midi
+
+
+def main():
+    p=argparse.ArgumentParser(description="movato experimental embedded music engine")
+    p.add_argument("--backend",choices=("anticipation","midigpt"),default="anticipation")
+    p.add_argument("--seconds",type=float,default=8)
+    p.add_argument("--bars",type=int,default=4)
+    p.add_argument("--bpm",type=float,default=108)
+    p.add_argument("--seed",type=int,default=42)
+    p.add_argument("--device",choices=("cpu","mps"),default="cpu")
+    p.add_argument("--revision")
+    p.add_argument("--offline",action="store_true")
+    p.add_argument("--checkpoint",type=Path)
+    p.add_argument("--locked-midi",type=Path)
+    p.add_argument("--profile",choices=("calm","balanced","drive","raw"),default="balanced")
+    p.add_argument("--soundfont",type=Path)
+    p.add_argument("--output",type=Path,default=Path("auditions/embedded"))
+    a=p.parse_args()
+    if not 40<=a.bpm<=220 or not 0<a.seconds<=30:
+        p.error("BPM 40–220 and seconds 0–30")
+    if a.backend=="midigpt" and (a.locked_midi or a.offline and not a.checkpoint):
+        p.error("MIDI-GPT initial experiment does not accept locked MIDI; offline requires a local checkpoint")
+    if a.soundfont and (not a.soundfont.is_file() or not shutil.which("fluidsynth")):
+        p.error("provide an existing licensed SoundFont and install fluidsynth")
+    a.output.parent.mkdir(parents=True,exist_ok=True)
+    from models import Anticipatory,MidiGPT,MODEL
+    locked=read_midi(a.locked_midi,True) if a.locked_midi else []
+    start=time.monotonic()
+    if a.backend=="anticipation":
+        model=Anticipatory(a.device,a.revision,a.offline)
+        loaded=time.monotonic()
+        raw=model.generate(a.seconds,a.seed,locked)
+        identity=MODEL
+    else:
+        model=MidiGPT(a.checkpoint,a.device)
+        loaded=time.monotonic()
+        raw_path=a.output.with_suffix(".model.mid")
+        model.generate_file(raw_path,a.bars,a.bpm,a.seed,a.profile)
+        raw=read_midi(raw_path)
+        identity=str(a.checkpoint or "expressive_medium")
+    elapsed=time.monotonic()-loaded
+    if not raw:
+        raise RuntimeError("model returned no valid notes")
+    notes=arrange(raw,locked,a.profile)
+    if not notes:
+        raise RuntimeError("arrangement returned no notes")
+    write_midi(a.output.with_suffix(".raw.mid"),arrange(raw,locked,"raw",15),a.bpm)
+    write_midi(a.output.with_suffix(".mid"),notes,a.bpm)
+    log={"backend":a.backend,"model":identity,"revision":a.revision,"seed":a.seed,"bpm_metadata":a.bpm,"profile":a.profile,"load_seconds":loaded-start,"generation_seconds":elapsed,"raw_notes":len(raw),"output_notes":len(notes),"notes":[asdict(n) for n in notes]}
+    a.output.with_suffix(".json").write_text(json.dumps(log,indent=2),encoding="utf-8")
+    if a.soundfont:
+        for suffix in (".raw","."):
+            src=a.output.with_suffix(".raw.mid" if suffix==".raw" else ".mid")
+            wav=a.output.with_suffix(".raw.wav" if suffix==".raw" else ".wav")
+            subprocess.run(["fluidsynth","-ni","-g","0.5","-F",str(wav),"-r","44100",str(a.soundfont),str(src)],check=True)
+    print(json.dumps({k:v for k,v in log.items() if k!="notes"},indent=2))
+    print("MIDI and JSON:",a.output)
+
+
+if __name__=="__main__":
+    main()
