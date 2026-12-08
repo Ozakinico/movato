@@ -8,6 +8,7 @@ import subprocess
 import time
 from arrangement import arrange
 from midi_io import read_midi,write_midi
+from metrics import summarize
 
 
 def main():
@@ -88,10 +89,11 @@ def main():
     notes=arrange(raw,locked,a.profile)
     if not notes:
         raise RuntimeError("arrangement returned no notes")
-    write_midi(a.output.with_suffix(".raw.mid"),arrange(raw,locked,"raw",15),a.bpm)
+    raw_notes=arrange(raw,locked,"raw",15)
+    write_midi(a.output.with_suffix(".raw.mid"),raw_notes,a.bpm)
     write_midi(a.output.with_suffix(".mid"),notes,a.bpm)
     revision=getattr(model,"revision",None) if a.backend in ("anticipation","hybrid") else None
-    log={"backend":a.backend,"model":identity,"revision":revision,"seed":a.seed,"bpm_metadata":a.bpm,"profile":a.profile,"max_events":a.max_events,"programs":a.programs,"tracks":a.tracks,"scale":a.scale,"root":a.root,"load_seconds":loaded-start,"generation_seconds":elapsed,"raw_notes":len(raw),"output_notes":len(notes),"notes":[asdict(n) for n in notes]}
+    log={"backend":a.backend,"model":identity,"revision":revision,"seed":a.seed,"bpm_metadata":a.bpm,"profile":a.profile,"max_events":a.max_events,"programs":a.programs,"tracks":a.tracks,"scale":a.scale,"root":a.root,"load_seconds":loaded-start,"generation_seconds":elapsed,"raw_notes":len(raw),"output_notes":len(notes),"metrics":{"raw":summarize(raw_notes),"arranged":summarize(notes)},"notes":[asdict(n) for n in notes]}
     a.output.with_suffix(".json").write_text(json.dumps(log,indent=2),encoding="utf-8")
     if a.soundfont:
         for suffix in (".raw","."):

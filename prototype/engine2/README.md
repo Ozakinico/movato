@@ -29,7 +29,7 @@ python audition.py --soundfont /path/to/your.sf2 --output auditions/first
 open auditions
 ```
 
-first.raw.mid/.raw.wavはモデル出力の軽い重複・チャンネル整理版。first.mid/.wavはmovatoの編曲フィルタを適用したもの。JSONには実行時間・音符・seed・モデルを記録。SoundFontはユーザーが用意する（例: [GeneralUser GS公式](https://www.schristiancollins.com/generaluser.php)から取得し、同梱ライセンスを確認）。ライセンス未確認素材を配布しない。
+first.raw.mid/.raw.wavはモデル出力の軽い重複・チャンネル整理版。first.mid/.wavはmovatoの編曲フィルタを適用したもの。JSONには実行時間・音符・seed・モデルに加え、rawと編曲後の最大同時発音、低音域の衝突秒数、背景音の持続比率、音密度などを記録。主旋律を優先し、伴奏を補助的な音量にする。指標は音楽の良し悪しを保証しない。SoundFontはユーザーが用意する（例: [GeneralUser GS公式](https://www.schristiancollins.com/generaluser.php)から取得し、同梱ライセンスを確認）。ライセンス未確認素材を配布しない。
 
 ```sh
 python audition.py --seed 43 --seconds 8 --profile calm --output auditions/calm

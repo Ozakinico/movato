@@ -2,7 +2,8 @@ import tempfile
 import unittest
 from pathlib import Path
 from events import Event
-from arrangement import arrange, collision_cost
+from arrangement import arrange, collision_cost, peak_during, lead_program
+from metrics import summarize
 from guidance import SamplingGuidance, profile_spec
 from track_plan import plans, context_events
 from midi_io import write_midi, read_midi
@@ -83,6 +84,22 @@ class EngineTests(unittest.TestCase):
         self.assertEqual(n.duration,.4)
     def test_context_ignores_drum_for_model_only(self):
         self.assertEqual(context_events([Event(0,.1,36,128)],4,120),[])
+    def test_true_concurrency(self):
+        c=Event(0,2,70,0)
+        others=[Event(0,1,50,32),Event(1,1,53,32)]
+        self.assertEqual(peak_during(c,others),1)
+    def test_foreground_priority(self):
+        melody=[Event(i*.25,.20,70+i,0,90) for i in range(4)]
+        pad=[Event(0,2,55,89,110),Event(0,2,58,89,110)]
+        out=arrange(pad+melody,profile="drive")
+        self.assertEqual(lead_program(out),0)
+        self.assertEqual([n.pitch for n in out if n.program==0],[n.pitch for n in melody])
+    def test_metrics(self):
+        a=Event(0,1,43,32)
+        b=Event(.5,1,44,0)
+        m=summarize([a,b])
+        self.assertEqual(m["peak_polyphony"],2)
+        self.assertAlmostEqual(m["low_collision_pair_seconds"],.5)
     def test_pitch_mask(self):
         allowed=resolve_pitch_allow_set({"scale":"major","root":0})
         self.assertIn(60,allowed)
