@@ -27,7 +27,7 @@ class Anticipatory:
         self.model=AutoModelForCausalLM.from_pretrained(MODEL,**opts).to(device).eval()
         self.revision=getattr(self.model.config,"_commit_hash",None) or revision
 
-    def generate(self, seconds, seed, locked=(), top_p=.92, max_events=384, profile='raw', bpm=108, programs=None, pitch_mask=None, use_cache=True):
+    def generate(self, seconds, seed, locked=(), top_p=.92, max_events=384, profile='raw', bpm=108, programs=None, pitch_mask=None, use_cache=True, history=(), history_seconds=0., register=None, articulation=None, tension=None):
         from anticipation.config import TIME_RESOLUTION, MAX_TIME, MAX_DUR
         from anticipation.vocab import TIME_OFFSET,DUR_OFFSET,NOTE_OFFSET,CONTROL_OFFSET,REST
         from anticipation.sample import generate
@@ -36,6 +36,17 @@ class Anticipatory:
         self.torch.manual_seed(seed)
         if len(locked)>256:
             raise ValueError('too many locked notes for the initial model context; use a short phrase')
+        if not 0<=history_seconds<=12 or seconds+history_seconds>30:
+            raise ValueError('history up to 12 seconds; total window up to 30 seconds')
+        # History is actual prior audio, not future control. Keep a bounded context.
+        origin=round(history_seconds*TIME_RESOLUTION)/TIME_RESOLUTION
+        history_tokens=[]
+        for n in sorted(history,key=lambda x:x.start)[-128:]:
+            if not 0<=n.start<origin:
+                continue
+            t=min(round(origin*TIME_RESOLUTION)-1,round((n.start+origin)*TIME_RESOLUTION))
+            d=min(MAX_DUR-1,max(1,round(n.duration*TIME_RESOLUTION)))
+            history_tokens.extend([TIME_OFFSET+t,DUR_OFFSET+d,NOTE_OFFSET+n.program*128+n.pitch])
         control=[]
         for n in sorted(locked,key=lambda x:x.start):
             if n.start>=seconds:
@@ -46,13 +57,13 @@ class Anticipatory:
         # Infill conditioning uses the vendored upstream sampler; locked input is
         # separately retained at original precision and velocity in the arranger.
         from guidance import SamplingGuidance
-        guidance=SamplingGuidance(profile,bpm,programs,pitch_mask)
-        tokens=generate(self.model,0,seconds,controls=control,top_p=top_p,max_events=max_events,guidance=guidance,use_cache=use_cache)
+        guidance=SamplingGuidance(profile,bpm,programs,pitch_mask,register=register,articulation=articulation,tension=tension,origin=origin)
+        tokens=generate(self.model,origin,origin+seconds,inputs=history_tokens,controls=control,top_p=top_p,max_events=max_events,guidance=guidance,use_cache=use_cache)
         output=[]
         for t,d,n in zip(tokens[::3],tokens[1::3],tokens[2::3]):
             if not NOTE_OFFSET<=n<REST:
                 continue
-            start=(t-TIME_OFFSET)/TIME_RESOLUTION
+            start=(t-TIME_OFFSET)/TIME_RESOLUTION-origin
             duration=(d-DUR_OFFSET)/TIME_RESOLUTION
             program,pitch=divmod(n-NOTE_OFFSET,128)
             if 0<=start<seconds and duration>0:

@@ -17,10 +17,17 @@ def profile_spec(profile):
 
 
 class SamplingGuidance:
-    def __init__(self, profile, bpm, allowed_programs=None, pitch_mask=None):
+    def __init__(self, profile, bpm, allowed_programs=None, pitch_mask=None, *, register=None, articulation=None, tension=None, origin=0.):
         if not math.isfinite(bpm) or bpm<=0:
             raise ValueError("invalid guide tempo")
         self.spec=profile_spec(profile)
+        self.origin=origin
+        self.register=register
+        self.articulation=articulation
+        self.tension=tension
+        for value in (register,articulation,tension):
+            if value is not None and (not math.isfinite(value) or not 0<=value<=1):
+                raise ValueError('continuous controls must be 0–1')
         self.bpm=bpm
         self.programs=None if allowed_programs is None else frozenset(allowed_programs)
         self.allowed=resolve_pitch_allow_set(pitch_mask)
@@ -38,7 +45,7 @@ class SamplingGuidance:
             grid={"unit":self.spec["grid"]}
             step=rhythm_grid_step_ticks(grid,round(TIME_RESOLUTION*60/self.bpm))
             # Offset is the absolute token time removed from the history buffer.
-            t=torch.arange(MAX_TIME,device=logits.device)+offset
+            t=torch.arange(MAX_TIME,device=logits.device)+offset-round(self.origin*TIME_RESOLUTION)
             off=(t%step)!=0
             logits[TIME_OFFSET:TIME_OFFSET+MAX_TIME]+=off.to(logits.dtype)*math.log(1-self.spec["grid_strength"])
             # Reject further pitched onsets at an already saturated onset.
@@ -54,6 +61,8 @@ class SamplingGuidance:
             if key not in self.cache:
                 sec=torch.arange(MAX_DUR,device=logits.device,dtype=logits.dtype)/TIME_RESOLUTION
                 target=self.spec["duration"]*(108/self.bpm)
+                if self.articulation is not None:
+                    target*=1.5-.9*self.articulation
                 self.cache[key]=-torch.abs(torch.log((sec+.025)/(target+.025)))*self.spec["duration_strength"]
             logits[DUR_OFFSET:DUR_OFFSET+MAX_DUR]+=self.cache[key]
         elif slot==2 and (self.spec or self.allowed is not None or self.programs is not None):
@@ -68,12 +77,27 @@ class SamplingGuidance:
                             weights.append(-math.inf)
                         elif self.spec and program!=128:
                             mean=43 if 32<=program<=39 else self.spec["register"]
+                            if self.register is not None and not 32<=program<=39:
+                                mean=54+28*self.register
                             w=pitch_shape_weight({"type":"normal","mean":mean,"std":18},pitch)
                             weights.append(math.log(max(1e-10,w))*self.spec["register_strength"])
                         else:
                             weights.append(0.)
                 self.cache[key]=torch.tensor(weights,device=logits.device,dtype=logits.dtype)
             logits[NOTE_OFFSET:NOTE_OFFSET+MAX_INSTR*MAX_PITCH]+=self.cache[key]
+            # Tension is a soft preference for upper/lower interval friction, not a key guess.
+            if self.spec and self.tension is not None and history and prefix:
+                onset=prefix[0]+offset
+                active_pitches=[(n-NOTE_OFFSET)%MAX_PITCH for t,d,n in zip(history[::3],history[1::3],history[2::3])
+                    if NOTE_OFFSET<=n<NOTE_OFFSET+128*MAX_PITCH and t<=onset<t+d-DUR_OFFSET]
+                if active_pitches:
+                    pc=torch.arange(MAX_PITCH,device=logits.device)
+                    friction=torch.zeros(MAX_PITCH,device=logits.device,dtype=logits.dtype)
+                    for p in active_pitches:
+                        distance=(pc-p).abs()%12
+                        friction+=((distance==1)|(distance==2)|(distance==6)|(distance==10)|(distance==11)).to(logits.dtype)
+                    friction=friction/max(1,len(active_pitches))
+                    logits[NOTE_OFFSET:NOTE_OFFSET+128*MAX_PITCH]+=(friction*(self.tension-.5)*.7).repeat(128)
             if self.spec and prefix:
                 onset=prefix[0]+offset
                 active=[n for t,d,n in zip(history[::3],history[1::3],history[2::3])

@@ -1,0 +1,5 @@
+-r requirements.txt
+mediapipe==0.10.21
+opencv-contrib-python==4.11.0.86
+sounddevice==0.5.1
+pyfluidsynth==1.4.0
