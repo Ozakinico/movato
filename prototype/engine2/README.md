@@ -17,7 +17,7 @@ python audition.py --seconds 8 --output auditions/first
 
 最初はCPUを指定する（デフォルト）。初回モデルダウンロードが必要。モデルファイルはGitHubに置かずHugging Faceのキャッシュに保存される。取得後は `--offline` でローカルのみを使う。MPSは実測後に比較する。
 
-AnticipatoryのSmallモデル（128M、モデルカードApache 2.0）を使う。演奏データ・生成物の権利関係は別途確認。出力は秒単位の音符であり、`--bpm` はMIDIテンポメタデータで、Anticipatoryへの厳密なBPM指示ではない。モデルはベロシティを学習表現しないので初期値72とする。
+AnticipatoryのSmallモデル（128M、モデルカードApache 2.0）を使う。演奏データ・生成物の権利関係は別途確認。出力は秒単位の音符であり、`--bpm` はMIDIテンポメタデータで、Anticipatoryへの厳密なBPM指示ではない。ただし現在は `--profile` に応じて生成時のlogitに拍グリッド、音価、音域のsoft weightを加えるため、BPMに近い拍感を誘導する。`--profile raw` は誘導なし。モデルはベロシティを学習表現しないので初期値72とする。
 
 ## 聴く
 
@@ -36,7 +36,7 @@ python audition.py --seed 43 --seconds 8 --profile calm --output auditions/calm
 python audition.py --seed 43 --seconds 8 --profile drive --output auditions/drive
 ```
 
-同一seed・同一モデルで、編曲処理による違いを比較する。テンションの完全な制御はまだ未実現。
+同一seed・同一モデルで、生成時のsoft guidanceと編曲処理による違いを比較する。`--programs 0 32 48 128` で楽器を限定し、`--scale dorian --root 2` で音階を明示指定できる（指定しなければ制限しない）。テンションの完全な制御はまだ未実現。
 
 ## 指定した演奏の補完
 

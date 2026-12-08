@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 from events import Event
 from arrangement import arrange, collision_cost
+from guidance import SamplingGuidance, profile_spec
 from midi_io import write_midi, read_midi
 from vendor.midigpt_controls import resolve_pitch_allow_set, pitch_shape_weight, rhythm_grid_weight
 
@@ -60,6 +61,16 @@ class EngineTests(unittest.TestCase):
     def test_invalid_pitch_type(self):
         with self.assertRaises(ValueError):
             Event(0,1,60.5,0)
+    def test_profile_differences(self):
+        self.assertIsNone(profile_spec("raw"))
+        self.assertGreater(profile_spec("calm")["duration"],profile_spec("drive")["duration"])
+        self.assertNotEqual(profile_spec("calm")["grid"],profile_spec("drive")["grid"])
+    def test_guide_invalid_program(self):
+        with self.assertRaises(ValueError):
+            SamplingGuidance("drive",108,[129])
+    def test_guide_empty_pitch(self):
+        with self.assertRaises(ValueError):
+            SamplingGuidance("drive",108,pitch_mask={"pitches":[]})
     def test_pitch_mask(self):
         allowed=resolve_pitch_allow_set({"scale":"major","root":0})
         self.assertIn(60,allowed)

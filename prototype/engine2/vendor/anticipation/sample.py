@@ -1,4 +1,4 @@
-# Modified by movato: bounded event count and include control notes from time zero.
+# Modified by movato: bounded event count, time-zero controls, strict token slots, optional generation guidance.
 """
 API functions for sampling from anticipatory infilling models.
 """
@@ -19,6 +19,9 @@ def safe_logits(logits, idx):
     logits[CONTROL_OFFSET:SPECIAL_OFFSET] = -float('inf') # don't generate controls
     logits[SPECIAL_OFFSET:] = -float('inf')               # don't generate special tokens
 
+    # REST is a note token, never a valid time or duration token.
+    if idx % 3 != 2:
+        logits[REST] = -float('inf')
     # don't generate stuff in the wrong time slot
     if idx % 3 == 0:
         logits[DUR_OFFSET:DUR_OFFSET+MAX_DUR] = -float('inf')
@@ -74,7 +77,7 @@ def instr_logits(logits, full_history):
     return logits
 
 
-def add_token(model, z, tokens, top_p, current_time, debug=False):
+def add_token(model, z, tokens, top_p, current_time, debug=False, guidance=None):
     assert len(tokens) % 3 == 0
 
     history = tokens.copy()
@@ -95,9 +98,13 @@ def add_token(model, z, tokens, top_p, current_time, debug=False):
                 logits = future_logits(logits, current_time - offset)
             elif i == 2:
                 logits = instr_logits(logits, tokens)
+            if guidance is not None:
+                logits = guidance(logits, i, offset, new_token)
             logits = nucleus(logits, top_p)
 
             probs = F.softmax(logits, dim=-1)
+            if not torch.isfinite(probs).all() or probs.sum() <= 0:
+                raise RuntimeError('No valid token probability remains after constraints')
             token = torch.multinomial(probs, 1)
             new_token.append(int(token))
 
@@ -108,7 +115,7 @@ def add_token(model, z, tokens, top_p, current_time, debug=False):
     return new_token
 
 
-def generate(model, start_time, end_time, inputs=None, controls=None, top_p=1.0, debug=False, delta=DELTA*TIME_RESOLUTION, max_events=512):
+def generate(model, start_time, end_time, inputs=None, controls=None, top_p=1.0, debug=False, delta=DELTA*TIME_RESOLUTION, max_events=512, guidance=None):
     if inputs is None:
         inputs = []
 
@@ -175,7 +182,7 @@ def generate(model, start_time, end_time, inputs=None, controls=None, top_p=1.0,
                     # nothing more to anticipate
                     anticipated_time = math.inf
 
-            new_token = add_token(model, z, tokens, top_p, max(start_time,current_time))
+            new_token = add_token(model, z, tokens, top_p, max(start_time,current_time), guidance=guidance)
             new_time = new_token[0] - TIME_OFFSET
             if new_time >= end_time:
                 break
@@ -193,6 +200,9 @@ def generate(model, start_time, end_time, inputs=None, controls=None, top_p=1.0,
             current_time = new_time
             progress.update(dt)
 
+    if generated_count >= max_events:
+        import warnings
+        warnings.warn('Generation reached the event budget before the requested end; output may be shorter.', RuntimeWarning)
     events, _ = ops.split(tokens)
     return ops.sort(ops.unpad(events) + future)
 

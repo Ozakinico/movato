@@ -1,0 +1,69 @@
+"""Soft sampling controls inside the Anticipatory decoder, using MIDI-GPT control utilities.
+
+These modify the probability distribution, not the generated note timing after the fact.
+Raw profile bypasses all musical preference weights. No hard-coded harmony sequences.
+"""
+import math
+from vendor.midigpt_controls import pitch_shape_weight, resolve_pitch_allow_set, rhythm_grid_step_ticks
+
+
+def profile_spec(profile):
+    return {
+        "raw": None,
+        "calm": {"grid": "quarter", "grid_strength": .30, "duration": .55, "duration_strength": .25, "register": 64., "register_strength": .22},
+        "balanced": {"grid": "eighth", "grid_strength": .20, "duration": .32, "duration_strength": .12, "register": 66., "register_strength": .12},
+        "drive": {"grid": "sixteenth", "grid_strength": .48, "duration": .16, "duration_strength": .42, "register": 69., "register_strength": .18},
+    }[profile]
+
+
+class SamplingGuidance:
+    def __init__(self, profile, bpm, allowed_programs=None, pitch_mask=None):
+        if not math.isfinite(bpm) or bpm<=0:
+            raise ValueError("invalid guide tempo")
+        self.spec=profile_spec(profile)
+        self.bpm=bpm
+        self.programs=None if allowed_programs is None else frozenset(allowed_programs)
+        self.allowed=resolve_pitch_allow_set(pitch_mask)
+        if self.allowed is not None and not self.allowed:
+            raise ValueError("empty pitch mask")
+        if self.programs is not None and (not self.programs or any(type(p) is not int or not 0<=p<=128 for p in self.programs)):
+            raise ValueError("invalid allowed programs")
+        self.cache={}
+
+    def __call__(self, logits, slot, offset, prefix):
+        import torch
+        from anticipation.config import TIME_RESOLUTION, MAX_TIME, MAX_DUR, MAX_INSTR, MAX_PITCH
+        from anticipation.vocab import TIME_OFFSET,DUR_OFFSET,NOTE_OFFSET
+        if slot==0 and self.spec:
+            grid={"unit":self.spec["grid"]}
+            step=rhythm_grid_step_ticks(grid,round(TIME_RESOLUTION*60/self.bpm))
+            # Offset is the absolute token time removed from the history buffer.
+            t=torch.arange(MAX_TIME,device=logits.device)+offset
+            off=(t%step)!=0
+            logits[TIME_OFFSET:TIME_OFFSET+MAX_TIME]+=off.to(logits.dtype)*math.log(1-self.spec["grid_strength"])
+        elif slot==1 and self.spec:
+            key=("duration",str(logits.device),logits.dtype)
+            if key not in self.cache:
+                sec=torch.arange(MAX_DUR,device=logits.device,dtype=logits.dtype)/TIME_RESOLUTION
+                target=self.spec["duration"]*(108/self.bpm)
+                self.cache[key]=-torch.abs(torch.log((sec+.025)/(target+.025)))*self.spec["duration_strength"]
+            logits[DUR_OFFSET:DUR_OFFSET+MAX_DUR]+=self.cache[key]
+        elif slot==2 and (self.spec or self.allowed is not None or self.programs is not None):
+            key=("pitch",str(logits.device),logits.dtype)
+            if key not in self.cache:
+                weights=[]
+                for program in range(MAX_INSTR):
+                    for pitch in range(MAX_PITCH):
+                        if self.programs is not None and program not in self.programs:
+                            weights.append(-math.inf)
+                        elif program!=128 and self.allowed is not None and pitch not in self.allowed:
+                            weights.append(-math.inf)
+                        elif self.spec and program!=128:
+                            mean=43 if 32<=program<=39 else self.spec["register"]
+                            w=pitch_shape_weight({"type":"normal","mean":mean,"std":18},pitch)
+                            weights.append(math.log(max(1e-10,w))*self.spec["register_strength"])
+                        else:
+                            weights.append(0.)
+                self.cache[key]=torch.tensor(weights,device=logits.device,dtype=logits.dtype)
+            logits[NOTE_OFFSET:NOTE_OFFSET+MAX_INSTR*MAX_PITCH]+=self.cache[key]
+        return logits

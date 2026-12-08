@@ -30,3 +30,11 @@
 
 - Mac/Linuxの単体テスト・構文検査をGitHub Actionsに分離。推論の検証は明示トリガーのスモークテストのみとし、毎回モデルを取得しない。
 - CI権限をcontents:readに限定。実行結果は別途確認する。
+
+## 4回目のレビューと修正（生成時の制御）
+
+- 3回目のCI: Mac/Linuxのunit-tests成功。ローカルLinux Pythonでも同一blobの15テスト成功。モデルsmokeはまだskip。
+- Anticipatoryの元コードで時間・音価slotにRESTが残る問題を修正。不正な全マスク時は明示エラーにする。
+- MIDI-GPTのpitch shapeとrhythm gridを実際のモデルlogitへ導入。時間、音価、音域のsoft guidanceを生成過程に適用し、任意で楽器・音階のhard maskを指定できる。rawは誘導を無効にする。
+- 音符を増やすことだけをテンション制御とせず、発音位置・音価・音域を別の軸に分ける。音質そのものは要試聴。
+- 追加3テスト。実モデルsmokeをこのコミットで起動する。

@@ -19,6 +19,10 @@ def main():
     p.add_argument("--seed",type=int,default=42)
     p.add_argument("--device",choices=("cpu","mps"),default="cpu")
     p.add_argument("--revision")
+    p.add_argument("--max-events",type=int,default=384)
+    p.add_argument("--programs",type=int,nargs="+",help="optional GM program allow-list (128=drums), Anticipatory only")
+    p.add_argument("--scale",help="optional MIDI-GPT scale preset, Anticipatory only")
+    p.add_argument("--root",type=int,default=0,help="scale root pitch class")
     p.add_argument("--offline",action="store_true")
     p.add_argument("--checkpoint",type=Path)
     p.add_argument("--locked-midi",type=Path)
@@ -28,12 +32,16 @@ def main():
     a=p.parse_args()
     if not 40<=a.bpm<=220 or not 0<a.seconds<=30:
         p.error("BPM 40–220 and seconds 0–30")
-    if a.backend=="midigpt" and (a.locked_midi or a.offline and not a.checkpoint):
+    if a.backend=="midigpt" and (a.locked_midi or a.offline and not a.checkpoint or a.programs or a.scale):
         p.error("MIDI-GPT initial experiment does not accept locked MIDI; offline requires a local checkpoint")
     if a.soundfont and (not a.soundfont.is_file() or not shutil.which("fluidsynth")):
         p.error("provide an existing licensed SoundFont and install fluidsynth")
     if not 0<=a.seed<2**32:
         p.error("seed must be 0–4294967295")
+    if not 1<=a.max_events<=1024 or not 0<=a.root<=11:
+        p.error("max events 1–1024 and root 0–11")
+    if a.programs and any(not 0<=x<=128 for x in a.programs):
+        p.error("programs must be 0–128")
     a.output.parent.mkdir(parents=True,exist_ok=True)
     from models import Anticipatory,MidiGPT,MODEL
     locked=read_midi(a.locked_midi,True) if a.locked_midi else []
@@ -41,7 +49,8 @@ def main():
     if a.backend=="anticipation":
         model=Anticipatory(a.device,a.revision,a.offline)
         loaded=time.monotonic()
-        raw=model.generate(a.seconds,a.seed,locked)
+        mask={"scale":a.scale,"root":a.root} if a.scale else None
+        raw=model.generate(a.seconds,a.seed,locked,max_events=a.max_events,profile=a.profile,bpm=a.bpm,programs=a.programs,pitch_mask=mask)
         identity=MODEL
     else:
         model=MidiGPT(a.checkpoint,a.device)
@@ -59,7 +68,7 @@ def main():
     write_midi(a.output.with_suffix(".raw.mid"),arrange(raw,locked,"raw",15),a.bpm)
     write_midi(a.output.with_suffix(".mid"),notes,a.bpm)
     revision=getattr(model,"revision",None) if a.backend=="anticipation" else None
-    log={"backend":a.backend,"model":identity,"revision":revision,"seed":a.seed,"bpm_metadata":a.bpm,"profile":a.profile,"load_seconds":loaded-start,"generation_seconds":elapsed,"raw_notes":len(raw),"output_notes":len(notes),"notes":[asdict(n) for n in notes]}
+    log={"backend":a.backend,"model":identity,"revision":revision,"seed":a.seed,"bpm_metadata":a.bpm,"profile":a.profile,"max_events":a.max_events,"programs":a.programs,"scale":a.scale,"root":a.root,"load_seconds":loaded-start,"generation_seconds":elapsed,"raw_notes":len(raw),"output_notes":len(notes),"notes":[asdict(n) for n in notes]}
     a.output.with_suffix(".json").write_text(json.dumps(log,indent=2),encoding="utf-8")
     if a.soundfont:
         for suffix in (".raw","."):

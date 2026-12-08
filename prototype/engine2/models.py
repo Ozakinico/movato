@@ -24,7 +24,7 @@ class Anticipatory:
         self.model=AutoModelForCausalLM.from_pretrained(MODEL,**opts).to(device).eval()
         self.revision=getattr(self.model.config,"_commit_hash",None) or revision
 
-    def generate(self, seconds, seed, locked=(), top_p=.92, max_events=384):
+    def generate(self, seconds, seed, locked=(), top_p=.92, max_events=384, profile='raw', bpm=108, programs=None, pitch_mask=None):
         from anticipation.config import TIME_RESOLUTION, MAX_TIME, MAX_DUR
         from anticipation.vocab import TIME_OFFSET,DUR_OFFSET,NOTE_OFFSET,CONTROL_OFFSET,REST
         from anticipation.sample import generate
@@ -42,7 +42,9 @@ class Anticipatory:
             control.extend([CONTROL_OFFSET+TIME_OFFSET+t,CONTROL_OFFSET+DUR_OFFSET+d,CONTROL_OFFSET+NOTE_OFFSET+n.program*128+n.pitch])
         # Infill conditioning uses the vendored upstream sampler; locked input is
         # separately retained at original precision and velocity in the arranger.
-        tokens=generate(self.model,0,seconds,controls=control,top_p=top_p,max_events=max_events)
+        from guidance import SamplingGuidance
+        guidance=SamplingGuidance(profile,bpm,programs,pitch_mask)
+        tokens=generate(self.model,0,seconds,controls=control,top_p=top_p,max_events=max_events,guidance=guidance)
         output=[]
         for t,d,n in zip(tokens[::3],tokens[1::3],tokens[2::3]):
             if not NOTE_OFFSET<=n<REST:
