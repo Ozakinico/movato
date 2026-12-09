@@ -14,3 +14,5 @@ Upstream license texts retained in vendor/licenses/. No third-party pretrained w
 Research citation: Thickstun, Hall, Donahue, Liang (2023), Anticipatory Music Transformer, arXiv:2306.08620. MIDI-GPT: arXiv:2501.17011. No claims of originality for incorporated source.
 
 - Optional sfizz library: https://github.com/sfztools/sfizz/tree/1.2.3 (BSD 2-Clause). Only C API bindings implemented; no library binary or upstream source copied. Audit bundled dependencies before redistribution. Sample packs require independent license review.
+
+- Camera name metadata (startup only): PyObjC AVFoundation 12.1 (MIT; https://pypi.org/project/pyobjc-framework-AVFoundation/12.1/), cv2-enumerate-cameras 1.4.0 (MIT; https://github.com/lukehugh/cv2_enumerate_cameras/tree/v1.4.0). macOS enumeration follows OpenCV 4.11 source ordering, no upstream code bundled. No persistent device identifiers saved.

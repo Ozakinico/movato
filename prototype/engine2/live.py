@@ -19,7 +19,8 @@ from composition import Director,weave_theme
 from session import Session
 from orchestration import orchestrate
 from motion_expression import ExpressionReader,IntentFollower,body_sample,expression_blocked
-from camera import scan,choose,open_camera
+from camera import scan,choose,open_selected
+from camera_names import backend_name,ascii_name,title
 
 # Preserve and reuse ONLY the motion probe and fallback from movato, not melo.
 PHASE1=Path(__file__).resolve().parent.parent/"phase1"
@@ -116,7 +117,7 @@ def main():
     if a.list_cameras:
         import cv2
         devices=scan(cv2,a.camera_scan)
-        for dev in devices: print(f'Camera {dev.index}: {dev.width}x{dev.height}')
+        for dev in devices: print(f'{dev.label}: {dev.width}x{dev.height} [{backend_name(cv2,dev.backend)}]')
         if not devices: print('No readable camera; check OS permissions or --camera-scan')
         return
     if (a.soundfont is not None and not a.soundfont.is_file()) or not (a.soundfont or a.bank) or not 43<=a.bpm<=210:
@@ -150,6 +151,7 @@ def main():
     pending_req=None
     log=[]
     cap=pose=None
+    camera_device=None
     right,left=Strike(),Strike()
     hold_until=-1.
     direct_hold_until=-1.
@@ -166,15 +168,17 @@ def main():
             if a.camera is None:
                 selected=choose(cv2,scan(cv2,a.camera_scan),a.camera_height)
                 if selected is None: return
-                a.camera,cap=selected
+                camera_device,cap=selected
+                a.camera=camera_device.index
             else:
-                cap,_=open_camera(cv2,a.camera,a.camera_height)
+                camera_device,cap=open_selected(cv2,a.camera,a.camera_height)
+            print(camera_device.label,flush=True)
             pose=MotionTracker(mp,a.motion,not a.no_hands)
         if not a.fallback_only:
             from models import Anticipatory
             loading=worker.submit(Anticipatory,a.device,None,a.offline)
         with LiveAudio(a.soundfont,audio_programs,a.rate,a.block,quality=a.quality,patches=patches,sfizz_lib=a.sfizz_lib,max_sfz=a.max_sfz) as audio:
-            log.append({"camera":a.camera,"motion":a.motion,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
+            log.append({"camera":a.camera,"camera_name":camera_device.name if camera_device else None,"camera_backend":camera_device.backend if camera_device else None,"motion":a.motion,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
             session=Session(controller,planner,director,expression,ending,audio,patches,log.append)
             while True:
                 hits=[]
@@ -354,16 +358,18 @@ def main():
                     f"Model {model_status} | AI {planner.model_phrases} | fallback {planner.fallback_phrases}",
                     f"Playing {planner.active_at(now).source if planner.active_at(now) else '-'} | flags {audio.flags} | late {audio.scheduler.late}",
                     f"Audio {a.quality} | callback {100*audio.callback_load:.0f}% | peak {audio.synth.peak:.2f}",
-                    f"Camera {a.camera if not a.keyboard else 'keyboard'} | {image.shape[1]}x{image.shape[0]} | {'TRACKED' if tracking_ok else 'HOLD'}",
+                    f"Camera {a.camera if not a.keyboard else 'keyboard'} | {ascii_name(camera_device.name) if camera_device and camera_device.name else 'Name unavailable' if not a.keyboard else '-'}",
+                    f"{image.shape[1]}x{image.shape[0]} | {'TRACKED' if tracking_ok else 'HOLD'}",
                     f"Motion {a.motion} | hands {hand_count}/2 | pose {motion_ms[0]:.0f}ms hand {motion_ms[1]:.0f}ms",
                     f"Density {v.density:.2f} | flow {v.flow:.2f} | tension {v.tension:.2f} | articulation {v.articulation:.2f}",
                     f"Form {director.state} | bars {director.bars:.1f} | theme {director.theme is not None} | E prepare X release",
                     "A arm | SPACE kick/count | S snare/left cue | C roles | R reset | Q quit" if a.keyboard else
                     "Raise hands; 4 right taps OR left downbeat | C roles | R reset | Q quit"]
-                cv2.rectangle(image,(0,0),(image.shape[1],280),(22,22,22),-1)
+                cv2.rectangle(image,(0,0),(image.shape[1],305),(22,22,22),-1)
                 for i,line in enumerate(lines):
                     cv2.putText(image,line,(8,20+25*i),cv2.FONT_HERSHEY_SIMPLEX,.45,(238,238,238),1,cv2.LINE_AA)
                 cv2.imshow("movato / integrated live",image)
+                if camera_device: title(cv2,"movato / integrated live","movato / "+camera_device.label)
                 key=cv2.waitKey(1)&255
                 if key in (ord("q"),27):
                     log.append({"audio_flags":audio.flags,"callback_peak":audio.callback_peak,"audio_peak":audio.synth.peak,"clipped_blocks":audio.synth.clipped_blocks,"articulation_switches":audio.synth.switches,"deferred_switches":audio.synth.deferred_switches,"late_events":audio.scheduler.late})

@@ -3,3 +3,7 @@ mediapipe==0.10.21
 opencv-contrib-python==4.11.0.86
 sounddevice==0.5.1
 pyfluidsynth==1.4.0
+
+# Startup-only camera metadata; platform-specific, no inference dependency.
+pyobjc-framework-AVFoundation==12.1; platform_system == 'Darwin'
+cv2-enumerate-cameras==1.4.0; platform_system == 'Windows' or platform_system == 'Linux'
