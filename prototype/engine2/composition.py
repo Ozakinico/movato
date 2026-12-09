@@ -17,6 +17,13 @@ class Director:
         self.reset()
     def reset(self):
         self.theme=None
+        self.themes=[]
+        self.theme_index=0
+        self.key=None
+        self.key_candidate=None
+        self.key_votes=0
+        self.section_bars=0.
+        self.lead_memory=[]
         self.hist=[0.]*12
         self.last=()
         self.bars=0
@@ -24,7 +31,7 @@ class Director:
         self.state="introduction"
         self.energy=None
         self.peak=0.
-    def tonal(self):
+    def estimate_tonal(self):
         total=sum(self.hist)
         if total<2:
             return None
@@ -34,13 +41,30 @@ class Director:
         if sum(v>.12 for v in self.hist)<4 or score-scores[1][0]<.055:
             return None
         return root,mode
+    def tonal(self):
+        return self.key
+
     def observe(self,notes,intent,bars=1):
         ns=tuple(n for n in notes if n.program!=128)
-        self.last=ns
+        if ns:
+            self.last=ns
         self.hist=[x*.94 for x in self.hist]
         for n in ns:
             self.hist[n.pitch%12]+=min(2.,n.duration*intent.bpm/60)*(.5+n.velocity/127)
         self.bars+=bars
+        candidate=self.estimate_tonal()
+        if candidate is not None:
+            if candidate==self.key_candidate:
+                self.key_votes+=1
+            else:
+                self.key_candidate=candidate
+                self.key_votes=1
+            if self.key_votes>=2:
+                self.key=candidate
+        else:
+            self.key_candidate=None
+            self.key_votes=0
+        old_state=self.state
         prev=intent.energy if self.energy is None else self.energy
         self.energy=prev*.65+intent.energy*.35
         self.peak=max(self.peak*.97,self.energy)
@@ -56,8 +80,10 @@ class Director:
             self.state="resolve"
         else:
             self.state="develop" if self.theme else "establish"
-        if self.theme is None:
-            for p in self.programs:
+        self.section_bars=self.section_bars+bars if self.state==old_state else bars
+        # Bounded library: main subject plus a contrasting motif, never a full history.
+        if self.theme is None or (len(self.themes)<2 and self.state=='contrast'):
+            for p in (*dict.fromkeys(n.program for n in ns if n.locked),*self.programs):
                 by_onset={}
                 for n in ns:
                     if n.program==p:
@@ -74,7 +100,14 @@ class Director:
                         if i+1<len(seq):
                             length=min(length,(seq[i+1].start-n.start)/beat)
                         motif.append(((n.start-start)/beat,length,n.pitch,n.velocity))
-                    self.theme=Theme(tuple(motif),p)
+                    # Direct melody may define the theme, but AI plays the recalled
+                    # motif on its own lead instrument rather than the direct channel.
+                    new=Theme(tuple(motif),p if p in self.programs else self.programs[0])
+                    contour=lambda th: tuple(b[2]-a[2] for a,b in zip(th.notes,th.notes[1:]))
+                    if any(contour(new)==contour(old) for old in self.themes):
+                        continue
+                    self.themes.append(new)
+                    self.theme=self.themes[0]
                     self.last_return=self.bars
                     break
     def recall(self,intent,seconds):
@@ -84,26 +117,28 @@ class Director:
         shift=12 if intent.register>.82 else -12 if intent.register<.18 else 0
         factor=.85 if intent.articulation>.75 else 1.
         result=[]
-        for t,d,p,v in self.theme.notes:
+        selected=self.themes[self.theme_index%len(self.themes)] if self.themes else self.theme
+        for t,d,p,v in selected.notes:
             start=t*beat
             if start>=seconds-.06:
                 break
             pitch=p+shift
             if not 0<=pitch<=127: pitch=p
-            result.append(Event(start,min(d*beat*factor,seconds-start),pitch,self.theme.program,
+            result.append(Event(start,min(d*beat*factor,seconds-start),pitch,selected.program,
                 min(127,max(1,round(v*(.82+.35*intent.energy))))))
         return tuple(result) if len(result)>=3 else ()
     def returned(self):
         self.last_return=self.bars
-    def close_notes(self,intent,duration=4.6,until=None):
-        material=tuple(n for n in self.last if until is None or n.start<until)
+        self.theme_index+=1
+    def close_notes(self,intent,duration=4.6,until=None,material=None):
+        material=tuple(n for n in (self.last if material is None else material) if n.program!=128 and (until is None or n.start<until))
         if not material:
             return ()
         tonal=self.tonal()
         last_end=max(min(n.end,until) if until is not None else n.end for n in material)
         tail=[n for n in material if n.end>=last_end-.35]
         lead,bass=self.programs[:2]
-        recent=max(tail,key=lambda n:(n.program==lead,n.end,n.pitch))
+        recent=max(tail,key=lambda n:(n.locked,n.program==lead,n.end,n.pitch))
         if tonal:
             root,mode=tonal
             pcs=(root,(root+(4 if mode=="major" else 3))%12,(root+7)%12)

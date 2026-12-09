@@ -57,3 +57,7 @@ macOS (Apple Silicon、Core Audio) を先行開発・研究検証環境にする
 ## リポジトリ構成（将来案）
 
 src/core, src/motion, src/interaction, src/music, src/audio, src/platform, src/ui, tests, assets を候補とする。まだコード・空ディレクトリは作成しない。外部依存の版固定、モデル・音源ライセンス記録、秘密情報の非コミットを徹底する。
+
+## 現行統合実装（engine2）
+
+MotionTracker → Controller/EndingGesture → Session/Planner/Director → Anticipatory生成ワーカー・fallback → arrangement/playing → Scheduler → Bank（SF2/SFZ）→ PortAudio。直接演奏は生成ワーカーを経由しない。Composition Directorは演奏時間を決めず、過去の音符を小さな主題・調性状態へ要約する。セッション状態と楽曲構成を別コンポーネントに置く。現行はPython研究版であり、ネイティブ製品版のリアルタイム保証はまだない。

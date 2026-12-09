@@ -56,6 +56,8 @@ class Controller:
         self.mode=mode
 
     def update(self,now,tracked,ready=False,spread=None,height=None,gate=False):
+        if self.state in ("ENDING","RELEASING"):
+            return
         if not tracked:
             if self.state!="PERFORMING":
                 self.reset()
@@ -130,6 +132,8 @@ class Controller:
         return False
 
     def hit(self,now,hand):
+        if self.state in ("ENDING","RELEASING"):
+            return None
         if self.state!="PERFORMING":
             self.cue(now,hand)
             return None

@@ -18,9 +18,9 @@ def duplicate(a,b):
 def role(program):
     if program==128:
         return "drums"
-    if 32<=program<=39:
+    if 32<=program<=39 or program==43:
         return "bass"
-    if 88<=program<=95 or 48<=program<=55:
+    if 88<=program<=95 or 48<=program<=51:
         return "pad"
     return "pitched"
 
@@ -123,7 +123,7 @@ def arrange(generated, locked=(), profile="balanced", max_programs=6):
             gain*=1.08
         elif profile=="calm":
             gain*=.82
-        candidate=replace(n,duration=max(.025,duration),velocity=max(1,min(127,round(n.velocity*gain))))
+        candidate=replace(n,duration=min(n.duration,max(.025,duration)),velocity=max(1,min(127,round(n.velocity*gain))))
         simultaneous=[x for x in selected if overlaps(candidate,x)]
         if peak_during(candidate,simultaneous)>= (5 if profile=="drive" else 4) and r!="drums":
             continue

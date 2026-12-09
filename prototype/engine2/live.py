@@ -16,6 +16,7 @@ from collections import Counter
 from ensembles import PRESETS,select_programs,melody_pitch
 from motion import MotionTracker,EndingGesture
 from composition import Director,weave_theme
+from session import Session
 
 # Preserve and reuse ONLY the motion probe and fallback from movato, not melo.
 PHASE1=Path(__file__).resolve().parent.parent/"phase1"
@@ -94,9 +95,6 @@ def main():
     planner=Planner(a.bars)
     director=Director(a.programs)
     ending=EndingGesture()
-    end_started=None
-    tail_until=None
-    rearm_block=False
     motion_ms=(0.,0.)
     hand_count=0
     fallback=Fallback(a.seed,a.programs)
@@ -130,48 +128,7 @@ def main():
             pose=MotionTracker(mp,a.motion,not a.no_hands)
         with LiveAudio(a.soundfont,audio_programs,a.rate,a.block,quality=a.quality,patches=patches,sfizz_lib=a.sfizz_lib,max_sfz=a.max_sfz) as audio:
             log.append({"audio_quality":a.quality,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
-            def prepare_end(now):
-                nonlocal end_started
-                if controller.state!="PERFORMING" or end_started is not None:
-                    return
-                end_started=now
-                # Commit only through the next beat; release old notes at that beat.
-                # The user's final gesture can cancel the transition even before it occurs.
-                current=planner.current
-                beat=60/(current.intent.bpm if current else controller.intent.bpm)
-                origin=current.origin if current else now
-                landing=origin+max(0,math.ceil((now+.025-origin)/beat))*beat
-                audio.transition(landing)
-                close=director.close_notes(controller.intent,until=landing-origin if current else None)
-                planner.reset()
-                controller.state="ENDING"
-                director.state="ending"
-                for item in plan_playing(close,controller.intent,patches):
-                    audio.schedule(landing,item.note,item.style)
-                log.append({"ending":"prepare","time":now,"landing":landing})
-            def finish_end(now):
-                nonlocal end_started,tail_until,rearm_block
-                if controller.state not in ("ENDING","PERFORMING"):
-                    return
-                audio.release()
-                planner.reset()
-                end_started=None
-                tail_until=now+1.5
-                rearm_block=True
-                controller.state="RELEASING"
-                ending.reset()
-                log.append({"ending":"cutoff","time":now})
-            def cancel_end(now):
-                nonlocal end_started
-                if controller.state!="ENDING":
-                    return
-                audio.release()
-                planner.begin(now+.10)
-                controller.state="PERFORMING"
-                director.state="develop"
-                end_started=None
-                ending.reset()
-                log.append({"ending":"cancel","time":now})
+            session=Session(controller,planner,director,expression,ending,audio,patches,log.append)
             while True:
                 hits=[]
                 gesture=()
@@ -225,23 +182,13 @@ def main():
                         left.update(now,0,False)
                     if not tracked and controller.state in ("PERFORMING","ENDING"):
                         gesture=ending.update(now,False,0.,0.,0.)
-                    if rearm_block and tracked and not ready:
-                        rearm_block=False
+                    if session.rearm_block and tracked and not ready:
+                        session.rearm_block=False
                     if controller.state not in ("ENDING","RELEASING"):
-                        controller.update(now,tracked,ready and not rearm_block,spread,height,gate)
+                        controller.update(now,tracked,ready and not session.rearm_block,spread,height,gate)
                     image=cv2.flip(image,1)
-                if "prepare" in gesture:
-                    prepare_end(now)
-                if "cutoff" in gesture:
-                    finish_end(now)
-                if "cancel" in gesture or (end_started is not None and now-end_started>3.5):
-                    cancel_end(now)
-                if tail_until is not None and now>=tail_until:
-                    audio.reset()
-                    controller.reset()
-                    director.reset()
-                    expression.reset()
-                    tail_until=None
+                now=time.monotonic()
+                session.tick(now,gesture)
                 if loading is not None and loading.done():
                     try:
                         model=loading.result()
@@ -294,14 +241,15 @@ def main():
                     if planner.boundary is None:
                         planner.begin(controller.deadline)
                         fallback=Fallback(a.seed,a.programs)
-                    if planner.due(now):
-                        phrase=planner.take(now,controller.intent,fallback)
+                    if planner.due(now,lookahead=0.):
+                        phrase=planner.take(now,controller.intent,fallback,director)
                         theme=director.recall(phrase.intent,phrase.seconds) if phrase.source=="fallback" else ()
                         notes=weave_theme(phrase.notes,theme,phrase.intent.profile,len(a.programs)) if theme else phrase.notes
                         played=plan_playing(notes,phrase.intent,patches)
-                        if theme or (phrase.request and phrase.request.theme):
-                            director.returned()
-                        director.observe(tuple(x.note for x in played),phrase.intent,a.bars)
+                        if theme:
+                            # Record an internal recall on the phrase; memory advances only after playback.
+                            from live_plan import Request
+                            phrase=replace(phrase,request=Request(planner.epoch,0,phrase.intent,phrase.seconds,(),0.,theme))
                         for item in played:
                             n=item.note
                             audio.schedule(phrase.origin+n.start,n,item.style)
@@ -335,7 +283,7 @@ def main():
                     f"Playing {planner.current.source if planner.current else '-'} | flags {audio.flags} | late {audio.scheduler.late}",
                     f"Audio {a.quality} | callback {100*audio.callback_load:.0f}% | peak {audio.synth.peak:.2f}",
                     f"Motion {a.motion} | hands {hand_count}/2 | pose {motion_ms[0]:.0f}ms hand {motion_ms[1]:.0f}ms",
-                    f"Form {director.state} | bars {director.bars} | theme {director.theme is not None} | E prepare X release",
+                    f"Form {director.state} | bars {director.bars:.1f} | theme {director.theme is not None} | E prepare X release",
                     "A arm | SPACE kick/count | S snare/left cue | C roles | R reset | Q quit" if a.keyboard else
                     "Raise hands; 4 right taps OR left downbeat | C roles | R reset | Q quit"]
                 cv2.rectangle(image,(0,0),(image.shape[1],230),(22,22,22),-1)
@@ -347,18 +295,12 @@ def main():
                     log.append({"audio_flags":audio.flags,"callback_peak":audio.callback_peak,"audio_peak":audio.synth.peak,"clipped_blocks":audio.synth.clipped_blocks,"articulation_switches":audio.synth.switches,"deferred_switches":audio.synth.deferred_switches,"late_events":audio.scheduler.late})
                     break
                 if key==ord("e"):
-                    if controller.state=="ENDING": cancel_end(time.monotonic())
-                    else: prepare_end(time.monotonic())
+                    if controller.state=="ENDING": session.cancel(time.monotonic())
+                    else: session.prepare(time.monotonic())
                 if key==ord("x"):
-                    finish_end(time.monotonic())
+                    session.cutoff(time.monotonic())
                 if key==ord("r"):
-                    controller.reset()
-                    director.reset()
-                    ending.reset()
-                    end_started=tail_until=None
-                    planner.reset()
-                    audio.reset()
-                    expression.reset()
+                    session.reset()
                     right,left=Strike(),Strike()
                 if key==ord("c"):
                     controller.set_mode({"auto":"conduct","conduct":"drums","drums":"auto","melody":"auto"}[controller.mode])
@@ -370,7 +312,7 @@ def main():
                     now=time.monotonic()
                     controller.tick(now)
                     if key==ord("a"):
-                        rearm_block=False
+                        session.rearm_block=False
                         controller.arm(now)
                     if key==32:
                         hit("right",.8)

@@ -52,10 +52,54 @@ class Planner:
         self.model_phrases=0
         self.fallback_phrases=0
         self.discarded=0
+        self.committed_origin=None
+        self.committed_until=None
 
     def begin(self,origin):
         self.reset()
         self.boundary=origin
+
+    def invalidate(self):
+        self.epoch+=1
+        self.pending=self.ready=None
+        self.boundary=None
+
+    def resume(self,origin):
+        self.invalidate()
+        self.current=None
+        self.boundary=origin
+
+    def material_until(self,now):
+        if self.current is None:
+            return self.history
+        p=self.current
+        cutoff=max(0.,min(p.seconds,now-p.origin))
+        notes=tuple(replace(n,duration=min(n.duration,cutoff-n.start))
+            for n in p.notes if n.start<cutoff)
+        return notes or self.history
+
+    def commit_until(self,now,director):
+        if self.current is None:
+            return
+        p=self.current
+        cutoff=max(0.,min(p.seconds,now-p.origin))
+        if cutoff<=0 or self.committed_origin==p.origin:
+            return
+        notes=tuple(replace(n,duration=min(n.duration,cutoff-n.start))
+            for n in p.notes if n.start<cutoff)
+        direct=tuple(replace(n,start=n.start-p.origin,
+            duration=min(n.duration,p.origin+cutoff-n.start))
+            for n in self.direct if p.origin<=n.start<p.origin+cutoff)
+        self.history=notes+direct
+        self.history_seconds=cutoff
+        self.history_origin=p.origin
+        self.committed_origin=p.origin
+        self.committed_until=cutoff
+        self.direct=[n for n in self.direct if n.start>=p.origin+cutoff]
+        if p.request and p.request.theme and any(
+            n.program==t.program and n.pitch==t.pitch for n in notes for t in p.request.theme):
+            director.returned()
+        director.observe(self.history,p.intent,bars=cutoff/p.seconds*self.bars)
 
     def duration(self,intent):
         return self.bars*240/intent.bpm
@@ -102,10 +146,12 @@ class Planner:
     def due(self,now,lookahead=.10):
         return self.boundary is not None and now+lookahead>=self.boundary
 
-    def take(self,now,intent,fallback):
+    def take(self,now,intent,fallback,director=None):
         if not self.due(now):
             return None
-        if self.current is not None:
+        if director is not None:
+            self.commit_until(now,director)
+        elif self.current is not None:
             self.history=self.current.notes
             self.history_seconds=self.current.seconds
             self.history_origin=self.current.origin
@@ -117,7 +163,7 @@ class Planner:
         if self.ready is not None:
             req,notes=self.ready
             self.ready=None
-            if (req.epoch==self.epoch and abs(req.intent.energy-intent.energy)<=.40
+            if (req.epoch==self.epoch and self.sequence-req.sequence<=1 and abs(req.intent.energy-intent.energy)<=.40
                 and abs(req.intent.register-intent.register)<=.40
                 and .7<=intent.bpm/req.intent.bpm<=1.43
                 and abs(req.intent.articulation-intent.articulation)<=.40

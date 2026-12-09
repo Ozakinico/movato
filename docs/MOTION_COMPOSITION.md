@@ -10,3 +10,7 @@ A + B fusion: open hands near chest, gather inward, then close both. Preparation
 
 ## Validation
 Unit tests use synthetic landmarks/geometry, 500-bar memory simulation, theme recall, note release and queue cancellation. Camera/hand accuracy, model runtime, natural musical closure and timing must be tested on hardware. No audio/frames saved by tracker. Detailed hand inference is synchronous in this prototype; profile and separate worker if it harms responsiveness.
+
+## 機能実装の整備
+
+セッション管理を session.py に分離。終結準備は次拍への着地予約、切断で予約取消と発音解放、取り消しで演奏済み文脈を保持して再開。楽曲記憶は小節終了までに発音予定時刻を通過した音符のみをコミットする（DAC実測の発音証明ではない）。最大2主題、主題交替、ユーザー直接旋律を主題候補に含める、調性推定は連続2回の一致を必要とする。負荷最適化は別工程。実機・聴感・長期運転は未確認。
