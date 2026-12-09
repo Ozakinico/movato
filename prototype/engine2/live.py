@@ -105,6 +105,7 @@ def main():
     p.add_argument("--camera",type=int,default=None,help="camera index; if omitted, choose using preview")
     p.add_argument("--list-cameras",action="store_true")
     p.add_argument("--camera-scan",type=int,choices=range(1,17),default=6)
+    p.add_argument("--tempo-assist",type=float,default=.75,help="tempo stability assistance 0–1")
     p.add_argument("--fixed-phrase-tempo",action="store_true",help="disable live beat retiming for A/B comparison")
     p.add_argument("--basic-expression",action="store_true",help="compare old spread/height mapping")
     p.add_argument("--motion-sensitivity",type=float,default=1.,help="personal range/strike sensitivity (.5–2)")
@@ -122,6 +123,7 @@ def main():
     p.add_argument("--record",type=Path,help="optional MIDI and dispatched-note JSON recording base path")
     p.add_argument("--log",type=Path,default=Path("auditions/live.json"))
     a=p.parse_args()
+    if not 0<=a.tempo_assist<=1: p.error('tempo assist must be 0–1')
     if not .5<=a.motion_sensitivity<=2.: p.error('motion sensitivity must be .5–2')
     if a.camera is not None and a.camera<0: p.error('camera index must be nonnegative')
     if a.list_cameras:
@@ -141,7 +143,7 @@ def main():
     patches=read_bank(a.bank) if a.bank else {}
     import cv2
     import numpy as np
-    controller=Controller(a.bpm)
+    controller=Controller(a.bpm,a.tempo_assist)
     planner=Planner(a.bars)
     conductor=ConductorClock()
     calibration=Calibration()
@@ -322,7 +324,7 @@ def main():
                         return
                     result=controller.hit(now,hand,melody_gate=auto_melody)
                     if result=="beat" and not a.fixed_phrase_tempo:
-                        warp=conductor.tap(now,planner.beat_grid())
+                        warp=conductor.tap(now,planner.beat_grid(),controller.intent.bpm)
                         if warp is not None:
                             audio.retime(warp)
                             planner.retime(warp)
@@ -397,7 +399,7 @@ def main():
                     recorder.drain()
                     recorder.observe(now,v,controller.state)
                 lines=[f"movato / live engine2  {controller.state}  {len(controller.taps)}/4",
-                    f"BPM {v.bpm:.1f} | {v.profile} | energy {v.energy:.2f} | register {v.register:.2f}",
+                    f"BPM {v.bpm:.1f} {controller.tempo_assist.state(now,v.bpm)} | {v.profile} | energy {v.energy:.2f} | register {v.register:.2f}",
                     f"Input {controller.mode} / {'melody' if controller.mode=='melody' or (controller.mode=='auto' and auto_melody) else 'conducting' if controller.mode=='conduct' or (controller.mode=='auto' and controller.conducting) else 'drums'}",
                     f"Model {model_status} | AI {planner.model_phrases} | fallback {planner.fallback_phrases}",
                     f"Playing {planner.active_at(now).source if planner.active_at(now) else '-'} | flags {audio.flags} | late {audio.scheduler.late}",
@@ -470,6 +472,8 @@ def main():
                     controller.intent=replace(v,flow=clamp(v.flow+(.1 if key==ord('b') else -.1)))
                 if key in (ord("+"),ord("="),ord("-")):
                     controller.intent=replace(v,bpm=clamp(v.bpm+(4 if key!=ord("-") else -4),43.,210.))
+                    controller.tempo_assist.reset()
+                    conductor.reset()
     finally:
         if pose is not None: pose.close()
         if cap is not None: cap.release()

@@ -2,6 +2,7 @@
 from dataclasses import dataclass,replace
 from statistics import median
 import math
+from transport import TempoAssist
 
 
 def clamp(x,lo=0.,hi=1.):
@@ -29,11 +30,13 @@ class Controller:
     Role gate: sustained raised/outward left hand selects conducting temporarily.
     Otherwise strikes are direct drums. These mappings are research hypotheses.
     """
-    def __init__(self,bpm=108.):
+    def __init__(self,bpm=108.,tempo_assist=.75):
+        self.tempo_assist=TempoAssist(tempo_assist)
         self.default_bpm=clamp(bpm,43.,210.)
         self.reset()
 
     def reset(self):
+        self.tempo_assist.reset()
         self.state="STANDBY"
         self.intent=Intent(self.default_bpm)
         self.ready_since=None
@@ -55,6 +58,7 @@ class Controller:
     def set_mode(self,mode):
         if mode not in ("auto","conduct","drums","melody"):
             raise ValueError("invalid mode")
+        if mode!=self.mode: self.tempo_assist.reset()
         self.mode=mode
 
     def update(self,now,tracked,ready=False,spread=None,height=None,gate=False):
@@ -69,6 +73,7 @@ class Controller:
             self.conduct_since=None
             self.last_motion=None
             self.beats.clear()
+            self.tempo_assist.reset()
             return
         self.lost_since=None
         if self.state=="STANDBY":
@@ -91,6 +96,7 @@ class Controller:
                 self.conduct_since=None
                 self.conducting=False
                 self.beats.clear()
+                if self.mode!='conduct': self.tempo_assist.reset()
             dt=.033 if self.last_motion is None else clamp(now-self.last_motion,0.,.2)
             alpha=1-math.exp(-dt/.32)
             self.last_motion=now
@@ -118,7 +124,7 @@ class Controller:
         if len(self.taps)==4:
             gaps=[b-a for a,b in zip(self.taps,self.taps[1:])]
             period=median(gaps)
-            if max(abs(g-period) for g in gaps)<=.18*period:
+            if sum(abs(g-period)<=.25*period for g in gaps)>=2 and max(abs(g-period) for g in gaps)<=.48*period:
                 v=self.intent
                 self.intent=replace(v,bpm=60/period)
                 self.deadline=now+period
@@ -141,21 +147,11 @@ class Controller:
             return None
         if hand=="right" and (self.mode=="melody" or (self.mode=="auto" and melody_gate)):
             self.beats.clear()
+            self.tempo_assist.reset()
             return "melody"
         conduct=self.mode=="conduct" or (self.mode=="auto" and self.conducting)
         if conduct and hand=="right":
-            if self.beats and not .286<=now-self.beats[-1]<=1.395:
-                self.beats.clear()
-            self.beats.append(now)
-            self.beats=self.beats[-4:]
-            if len(self.beats)==4:
-                gaps=[b-a for a,b in zip(self.beats,self.beats[1:])]
-                period=median(gaps)
-                if max(abs(g-period) for g in gaps)<=.18*period:
-                    v=self.intent
-                    target=clamp(60/period,43.,210.)
-                    # Continuous bounded follow-up; phrase planner applies at next boundary.
-                    step=clamp(target-v.bpm,-12.,12.)
-                    self.intent=replace(v,bpm=v.bpm+step*.6)
+            self.intent=replace(self.intent,bpm=self.tempo_assist.tap(now,self.intent.bpm))
             return "beat"
+        if hand=="right": self.tempo_assist.reset()
         return "kick" if hand=="right" else "snare"

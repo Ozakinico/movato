@@ -50,3 +50,47 @@ class TransportTests(unittest.TestCase):
         s.retime(10.1,1.1);s.release()
         s.block(10,1000,f,lambda *_:None)
         self.assertEqual(f.calls,[])
+
+class AssistTests(unittest.TestCase):
+    def test_noisy_beginner_preserves_pulse(self):
+        from transport import TempoAssist
+        c=TempoAssist();bpm=120.;t=0.;c.tap(t,bpm)
+        for gap in [.44,.56,.47,.53,.42,.58,.5,1.,.48,.52]*10:
+            t+=gap;bpm=c.tap(t,bpm)
+        self.assertEqual(bpm,120.)
+        self.assertEqual(c.state(t+10,bpm),"holding")
+    def test_clear_speed_change_and_holdover(self):
+        from transport import TempoAssist
+        c=TempoAssist();bpm=100.;t=0.;c.tap(t,bpm)
+        for gap in [.60,.59,.61,.50,.49,.48,.48,.48,.48,.48]:
+            t+=gap;bpm=c.tap(t,bpm)
+        self.assertGreater(bpm,115)
+        saved=bpm
+        t+=8
+        self.assertEqual(c.tap(t,bpm),saved)
+        self.assertEqual(c.state(t+5,saved),"holding")
+    def test_clear_slowing(self):
+        from transport import TempoAssist
+        c=TempoAssist();bpm=120.;t=0.;c.tap(t,bpm)
+        for gap in [.60,.61,.62,.62,.62,.62,.62]:
+            t+=gap;bpm=c.tap(t,bpm)
+        self.assertLess(bpm,105)
+        self.assertGreater(bpm,90)
+    def test_stray_double_tap(self):
+        from transport import TempoAssist
+        c=TempoAssist();c.tap(0,120)
+        self.assertEqual(c.tap(.25,120),120)
+        self.assertEqual(c.tap(.5,120),120)
+        self.assertEqual(c.tap(1.,120),120)
+    def test_controller_maintains_without_taps(self):
+        from live_controls import Controller
+        c=Controller(120);c.arm(0);c.cue(.1,"left");c.tick(.1)
+        c.set_mode("conduct")
+        for t in (.5,1,1.5,2):c.hit(t,"right")
+        for t in (3,4,6,20):c.update(t,False)
+        self.assertEqual(c.intent.bpm,120)
+        self.assertEqual(c.state,"PERFORMING")
+    def test_no_warp_for_matched_target(self):
+        c=ConductorClock()
+        for t in (10.01,10.6,10.98,11.51):
+            self.assertIsNone(c.tap(t,[10+i*.5 for i in range(10)],120))
