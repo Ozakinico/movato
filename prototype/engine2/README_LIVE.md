@@ -139,3 +139,5 @@ READY後は手を任意の高さで軽く4回上下。相対変位（肩幅の8.
 
 AIの既定生成窓は2小節（--ai-window 1/2/4）、--static-mixでCC11/パンを無効にできる。旧baselineは従来の静的ミックス。
 旋律接続改善版は同じ audition_adaptive.py で標準有効。`--fragmented` で直前のAdaptiveと同一条件比較。出力JSONにmelody_metricsを保存。まず16小節程度で評価し、楽曲の長期構成は24小節以上で評価。
+
+旋律単体の試聴は `python audition_melody.py --bars 12 --phrase-bars 6 --seed 42 --ai --soundfont ~/movato-sounds/generaluser.sf2 --output auditions/melody-ai`。ライブ版の変更なし。詳細は ../../docs/MELODY_PHRASE.md。

@@ -57,3 +57,6 @@
 
 ## Adaptive Composition 試作
 [設計・評価方法](docs/ADAPTIVE_COMPOSITION.md) — 階層的構成・主題発展・機能和声・動的編曲のオフライン比較。ライブ標準は従来のCoherentのまま。
+
+## Phrase-first melody 試作
+[設計・試聴](docs/MELODY_PHRASE.md) — 4–8小節全体の旋律探索と単旋律試聴。既存Adaptive/ライブは維持。
