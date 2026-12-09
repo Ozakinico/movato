@@ -96,3 +96,41 @@ class ConductorClock:
         # Match target only; never alter a locked tempo in pursuit of noisy phase.
         if abs(ratio-1)<.012:return None
         return Warp(anchor,ratio)
+
+
+@dataclass(frozen=True)
+class PauseShift:
+    anchor: float
+    delay: float
+    def __call__(self,t):
+        return t if t<=self.anchor else t+self.delay
+
+class FermataGesture:
+    """Optional deliberate left pinch with open right hand.
+    Tracking loss is not release. A visible opening is required."""
+    def __init__(self):
+        self.reset()
+    def reset(self):
+        self.since=None
+        self.release_since=None
+        self.active=False
+    def update(self,now,left_pinch,right_open,level=True):
+        if left_pinch is None or right_open is None:
+            self.since=self.release_since=None
+            return None
+        if self.active:
+            if left_pinch<.45:
+                if self.release_since is None: self.release_since=now
+                if now-self.release_since>=.18:
+                    self.reset()
+                    return "resume"
+            else: self.release_since=None
+            return None
+        if level and left_pinch>.80 and right_open>.72:
+            if self.since is None: self.since=now
+            if now-self.since>=.45:
+                self.active=True
+                return "hold"
+        else:
+            self.since=None
+        return None

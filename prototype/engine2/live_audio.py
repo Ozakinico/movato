@@ -21,6 +21,8 @@ class Scheduler:
         self.last_block_end=None
         self.commands=queue.SimpleQueue()
         self.events=[]
+        self.held=[]
+        self.hold_anchor=None
         self.ids=itertools.count()
         self.active={}
         self.direct_ids=set()
@@ -37,6 +39,12 @@ class Scheduler:
 
     def retime(self,anchor,ratio):
         self.commands.put(('retime',self.epoch,anchor,ratio))
+
+    def hold(self,at):
+        self.commands.put(('hold',self.epoch,at))
+
+    def unhold(self,delay):
+        self.commands.put(('unhold',self.epoch,delay))
 
     def transition(self,at):
         self.commands.put(('transition',self.epoch,at))
@@ -64,6 +72,8 @@ class Scheduler:
             if cmd[0]=="reset":
                 for ch,pitch in self.active: self.trace(start,'off',ch,pitch)
                 self.events.clear()
+                self.held.clear()
+                self.hold_anchor=None
                 self.active.clear()
                 self.direct_ids.clear()
                 for ch in self.channels.values():
@@ -75,9 +85,25 @@ class Scheduler:
                         if ch!=9:
                             synth.cc(ch,1,0)
                             synth.cc(ch,11,100)
+            elif cmd[0]=="hold":
+                _,epoch,anchor=cmd
+                if epoch==self.epoch and self.hold_anchor is None:
+                    self.hold_anchor=max(start,anchor)
+                    self.held=[e for e in self.events if e[0]>self.hold_anchor and e[2] not in self.direct_ids]
+                    self.events=[e for e in self.events if not (e[0]>self.hold_anchor and e[2] not in self.direct_ids)]
+                    heapq.heapify(self.events)
+            elif cmd[0]=="unhold":
+                _,epoch,delay=cmd
+                if epoch==self.epoch and self.hold_anchor is not None:
+                    # No catch-up burst after a long hold. Preserve relative times.
+                    shift=max(delay,start-self.hold_anchor,0.)
+                    self.events.extend((e[0]+shift,*e[1:]) for e in self.held)
+                    heapq.heapify(self.events)
+                    self.held.clear()
+                    self.hold_anchor=None
             elif cmd[0]=="retime":
                 _,epoch,anchor,ratio=cmd
-                if epoch==self.epoch:
+                if epoch==self.epoch and self.hold_anchor is None:
                     anchor=max(anchor,start)
                     self.events=[(anchor+(e[0]-anchor)*ratio,*e[1:])
                         if e[0]>anchor and e[1]!=-1 and e[2] not in self.direct_ids else e
@@ -87,12 +113,16 @@ class Scheduler:
                 _,epoch,at=cmd
                 if epoch==self.epoch:
                     at=max(start,at)
+                    self.held.clear()
+                    self.hold_anchor=None
                     self.events=[e for e in self.events if e[0]<at]
                     heapq.heapify(self.events)
                     self.direct_ids.intersection_update(e[2] for e in self.events)
                     heapq.heappush(self.events,(at,-1,next(self.ids),-1,-1,0,None))
             elif cmd[0]=="release":
                 self.events.clear()
+                self.held.clear()
+                self.hold_anchor=None
                 for ch,pitch in self.active:
                     synth.noteoff(ch,pitch)
                     self.trace(start,'off',ch,pitch)
@@ -118,8 +148,11 @@ class Scheduler:
                     self.late+=1
                     at=start
                 if direct: self.direct_ids.add(ident)
-                heapq.heappush(self.events,(at,1,ident,ch,pitch,vel,style))
-                heapq.heappush(self.events,(end,0,ident,ch,pitch,0,None))
+                for event in ((at,1,ident,ch,pitch,vel,style),(end,0,ident,ch,pitch,0,None)):
+                    if not direct and self.hold_anchor is not None and event[0]>self.hold_anchor:
+                        self.held.append(event)
+                    else:
+                        heapq.heappush(self.events,event)
         pos=0
         end=start+frames/self.rate
         while self.events and self.events[0][0]<end:
@@ -208,6 +241,13 @@ class LiveAudio:
     def retime(self,warp):
         anchor=self.stream.time+(warp.anchor-time.monotonic())
         self.scheduler.retime(anchor,warp.ratio)
+
+    def hold(self,at):
+        target=self.stream.time+(at-time.monotonic())
+        self.scheduler.hold(target)
+
+    def unhold(self,delay):
+        self.scheduler.unhold(delay)
 
     def transition(self,at):
         target=self.stream.time+(at-time.monotonic())

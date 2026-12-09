@@ -4,6 +4,7 @@ All callbacks execute on the control thread; audio commands are ordered.
 from dataclasses import replace
 import math
 from playing import plan_playing
+from transport import PauseShift
 
 class Session:
     def __init__(self,controller,planner,director,expression,ending,audio,patches,emit=lambda _:None):
@@ -21,10 +22,43 @@ class Session:
         self.landing=None
         self.landing_notes=()
         self.prior=None
+        self.held_at=None
+        self.hold_owner=None
+
+    @property
+    def held(self):
+        return self.held_at is not None
+
+    def hold(self,now,owner="keyboard"):
+        p=self.planner
+        if self.held or self.controller.state!="PERFORMING" or p.current is None:
+            return False
+        anchor=now+.065
+        if p.boundary is None or anchor>=p.boundary:
+            return False
+        p.advance(now,self.director)
+        p.pause()
+        self.held_at=anchor
+        self.hold_owner=owner
+        self.audio.hold(anchor)
+        self.controller.tempo_assist.reset()
+        self.emit({"fermata":"hold","time":now,"anchor":anchor})
+        return True
+
+    def unhold(self,now):
+        if not self.held: return False
+        delay=max(0.,now+.065-self.held_at)
+        self.audio.unhold(delay)
+        self.planner.unpause(PauseShift(self.held_at,delay))
+        self.held_at=self.hold_owner=None
+        self.controller.tempo_assist.reset()
+        self.emit({"fermata":"resume","time":now,"delay":delay})
+        return True
 
     def prepare(self,now):
         if self.controller.state!="PERFORMING":
             return False
+        self.unhold(now)
         p=self.planner
         p.advance(now,self.director)
         self.prior=p.active_at(now)
@@ -49,6 +83,7 @@ class Session:
         if self.controller.state not in ("ENDING","PERFORMING"):
             return False
         self.audio.release()
+        self.held_at=self.hold_owner=None
         self.planner.invalidate()
         self.end_started=None
         self.tail_until=now+1.5
@@ -93,6 +128,7 @@ class Session:
         self.expression.reset()
         self.ending.reset()
         self.end_started=self.tail_until=self.landing=self.prior=None
+        self.held_at=self.hold_owner=None
         self.landing_notes=()
         self.rearm_block=block
 

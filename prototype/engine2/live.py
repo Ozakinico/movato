@@ -21,7 +21,7 @@ from orchestration import orchestrate
 from motion_expression import ExpressionReader,IntentFollower,body_sample,expression_blocked
 from camera import scan,choose,open_selected
 from camera_names import backend_name,ascii_name,title
-from transport import ConductorClock
+from transport import ConductorClock,FermataGesture
 from colors import add_colors
 from recording import Recorder
 from calibration import Calibration,conduct_gate
@@ -106,6 +106,7 @@ def main():
     p.add_argument("--list-cameras",action="store_true")
     p.add_argument("--camera-scan",type=int,choices=range(1,17),default=6)
     p.add_argument("--tempo-assist",type=float,default=.75,help="tempo stability assistance 0–1")
+    p.add_argument("--gesture-fermata",action="store_true",help="experimental explicit left pinch + open right palm hold")
     p.add_argument("--fixed-phrase-tempo",action="store_true",help="disable live beat retiming for A/B comparison")
     p.add_argument("--basic-expression",action="store_true",help="compare old spread/height mapping")
     p.add_argument("--motion-sensitivity",type=float,default=1.,help="personal range/strike sensitivity (.5–2)")
@@ -146,6 +147,7 @@ def main():
     controller=Controller(a.bpm,a.tempo_assist)
     planner=Planner(a.bars)
     conductor=ConductorClock()
+    fermata=FermataGesture()
     calibration=Calibration()
     director=Director(a.programs)
     ending=EndingGesture()
@@ -198,6 +200,7 @@ def main():
             while True:
                 hits=[]
                 gesture=()
+                hold_action=None
                 ready=False
                 auto_melody=False
                 motion_sample=None
@@ -205,6 +208,7 @@ def main():
                     motion_reader.reset()
                     follower.reset()
                     conductor.reset()
+                    fermata.reset()
                     last_motion_state=controller.state
                 now=time.monotonic()
                 if a.keyboard:
@@ -258,6 +262,13 @@ def main():
                             gesture=ending.update(now,both,abs(lm[15].x-lm[16].x)/scale,
                                 hands["left"].openness if both else 0.,hands["right"].openness if both else 0.,
                                 level=all(abs(lm[i].y-sy)<1.1*scale for i in (15,16)))
+                        if a.gesture_fermata and controller.state=='PERFORMING' and both and not gesture:
+                            hold_action=fermata.update(now,hands['left'].pinch,hands['right'].openness,
+                                level=abs(motion_sample.left[1])<.8)
+                            if fermata.active or fermata.since is not None:
+                                hits=[item for item in hits if item[0]!='left']
+                        elif a.gesture_fermata:
+                            fermata.update(now,None,None)
                         if a.basic_expression and controller.state=="PERFORMING" and gate and "right" in hands and not hits:
                             v=controller.intent
                             controller.intent=replace(v,articulation=.9*v.articulation+.1*(1-hands["right"].openness))
@@ -267,6 +278,7 @@ def main():
                         left.update(now,0,False)
                         pinch_gate.reset()
                         conductor.reset()
+                        fermata.update(now,None,None)
                         motion_reader.reset()
                         follower.reset()
                     if not tracked and controller.state in ("PERFORMING","ENDING"):
@@ -296,6 +308,10 @@ def main():
                             controller.intent=follower.update(now,controller.intent,None if blocked else features)
                     image=cv2.flip(image,1)
                 now=time.monotonic()
+                if hold_action=='hold' and not gesture:
+                    if not session.hold(now,'gesture'): fermata.reset()
+                elif hold_action=='resume' and session.hold_owner=='gesture':
+                    session.unhold(now)
                 session.tick(now,gesture)
                 if loading is not None and loading.done():
                     try:
@@ -322,7 +338,12 @@ def main():
                 def hit(hand,strength):
                     if controller.state in ("ENDING","RELEASING"):
                         return
+                    old_bpm=controller.intent.bpm
                     result=controller.hit(now,hand,melody_gate=auto_melody)
+                    if result=='beat' and session.held:
+                        controller.intent=replace(controller.intent,bpm=old_bpm)
+                        controller.tempo_assist.reset()
+                        return
                     if result=="beat" and not a.fixed_phrase_tempo:
                         warp=conductor.tap(now,planner.beat_grid(),controller.intent.bpm)
                         if warp is not None:
@@ -398,7 +419,7 @@ def main():
                 if recorder is not None:
                     recorder.drain()
                     recorder.observe(now,v,controller.state)
-                lines=[f"movato / live engine2  {controller.state}  {len(controller.taps)}/4",
+                lines=[f"movato / live engine2  {'FERMATA' if session.held else controller.state}  {len(controller.taps)}/4",
                     f"BPM {v.bpm:.1f} {controller.tempo_assist.state(now,v.bpm)} | {v.profile} | energy {v.energy:.2f} | register {v.register:.2f}",
                     f"Input {controller.mode} / {'melody' if controller.mode=='melody' or (controller.mode=='auto' and auto_melody) else 'conducting' if controller.mode=='conduct' or (controller.mode=='auto' and controller.conducting) else 'drums'}",
                     f"Model {model_status} | AI {planner.model_phrases} | fallback {planner.fallback_phrases}",
@@ -409,7 +430,7 @@ def main():
                     f"Motion {a.motion} | hands {hand_count}/2 | pose {motion_ms[0]:.0f}ms hand {motion_ms[1]:.0f}ms",
                     f"Density {v.density:.2f} | flow {v.flow:.2f} | tension {v.tension:.2f} | articulation {v.articulation:.2f} | presence {v.presence:.2f}",
                     f"Calibration: move comfortably (K) | sensitivity {a.motion_sensitivity:.2f}" if calibration.active else f"Sensitivity {a.motion_sensitivity:.2f} | K calibrate in standby",
-                    f"Form {director.state} | bars {director.bars:.1f} | theme {director.theme is not None} | E prepare X release",
+                    f"Form {director.state} | bars {director.bars:.1f} | V hold/resume | E prepare X release",
                     "A arm | SPACE kick/count | S snare/left cue | C roles | R reset | Q quit" if a.keyboard else
                     "Raise hands; 4 right taps OR left downbeat | C roles | R reset | Q quit"]
                 cv2.rectangle(image,(0,0),(image.shape[1],330),(22,22,22),-1)
@@ -425,6 +446,9 @@ def main():
                     calibration.begin(time.monotonic())
                     controller.reset()
                     session.rearm_block=True
+                if key==ord("v"):
+                    if session.held: session.unhold(time.monotonic())
+                    else: session.hold(time.monotonic())
                 if key==ord("e"):
                     if controller.state=="ENDING": session.cancel(time.monotonic())
                     else: session.prepare(time.monotonic())
@@ -434,6 +458,7 @@ def main():
                     direct_hold_until=hold_until=-1.
                     session.reset()
                     conductor.reset()
+                    fermata.reset()
                     right,left=Strike(),Strike()
                     pinch_gate.reset()
                     motion_reader.reset()

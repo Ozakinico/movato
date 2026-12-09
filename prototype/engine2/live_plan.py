@@ -59,12 +59,23 @@ class Planner:
         self.discarded=0
         self.committed_origin=None
         self.committed_until=None
+        self.paused=False
 
     def begin(self,origin):
         self.reset()
         self.boundary=origin
 
+    def pause(self):
+        self.paused=True
+        self.epoch+=1
+        self.pending=self.ready=None
+
+    def unpause(self,warp):
+        self.retime(warp)
+        self.paused=False
+
     def invalidate(self):
+        self.paused=False
         self.epoch+=1
         self.pending=self.ready=None
         self.boundary=None
@@ -114,6 +125,7 @@ class Planner:
         director.observe(self.history,p.intent,bars=cutoff/p.seconds*self.bars)
 
     def advance(self,now,director):
+        if self.paused: return
         if self.previous is not None and now>=self.previous.origin+self.previous.seconds:
             self.commit_until(self.previous.origin+self.previous.seconds,director,self.previous)
             self.previous=None
@@ -142,7 +154,7 @@ class Planner:
         return self.bars*240/intent.bpm
 
     def request(self,intent):
-        if self.boundary is None or self.pending is not None or self.ready is not None:
+        if self.paused or self.boundary is None or self.pending is not None or self.ready is not None:
             return None
         self.sequence+=1
         duration=self.duration(intent)
@@ -181,7 +193,7 @@ class Planner:
             self.direct=self.direct[-256:]
 
     def due(self,now,lookahead=.10):
-        return self.boundary is not None and now+lookahead>=self.boundary
+        return not self.paused and self.boundary is not None and now+lookahead>=self.boundary
 
     def take(self,now,intent,fallback,director=None):
         if not self.due(now):
