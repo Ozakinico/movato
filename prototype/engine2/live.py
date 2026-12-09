@@ -117,6 +117,7 @@ def main():
     p.add_argument("--camera-height",type=int,choices=(480,720,1080),default=720)
     p.add_argument("--seed",type=int,default=42)
     p.add_argument("--bpm",type=int,default=108)
+    p.add_argument("--left-cue",action="store_true",help="optional shortcut: left downstroke starts at preset BPM")
     p.add_argument("--tempo-mode",choices=("fixed","follow"),default="fixed")
     p.add_argument("--drums",choices=("auto","manual","off"),default="auto")
     p.add_argument("--free-generated-timing",action="store_true",help="disable generated onset alignment for comparison")
@@ -150,7 +151,7 @@ def main():
     patches=read_bank(a.bank) if a.bank else {}
     import cv2
     import numpy as np
-    controller=Controller(a.bpm,a.tempo_assist,a.tempo_mode=='follow')
+    controller=Controller(a.bpm,a.tempo_assist,a.tempo_mode=='follow',allow_left_cue=a.left_cue)
     planner=Planner(a.bars)
     conductor=ConductorClock()
     fermata=FermataGesture()
@@ -261,7 +262,7 @@ def main():
                                 hits.append((hand,strength))
                         if hits:
                             hold_until=now+.23
-                        if any(hand=='left' or not (controller.mode=='conduct' or (controller.mode=='auto' and controller.conducting)) for hand,_ in hits):
+                        if any(hand=='left' or not (controller.mode=='conduct' or (controller.mode=='auto' and controller.tempo_dynamic and controller.conducting)) for hand,_ in hits):
                             direct_hold_until=now+.10
                         if both_wrists and now>=hold_until:
                             spread=clamp((abs(lm[15].x-lm[16].x)/scale-.8)/2.5)
@@ -349,7 +350,9 @@ def main():
                     if controller.state in ("ENDING","RELEASING"):
                         return
                     old_bpm=controller.intent.bpm
+                    old_count=len(controller.taps)
                     result=controller.hit(now,hand,melody_gate=auto_melody)
+                    if len(controller.taps)>old_count: hit_flash[hand]=now
                     if result=='beat' and session.held:
                         controller.intent=replace(controller.intent,bpm=old_bpm)
                         controller.tempo_assist.reset()
@@ -366,7 +369,7 @@ def main():
                         if hand=='right': conductor.reset()
                         if a.drums=='off' or session.held:
                             return
-                        target=next_slot((planner.previous,planner.current),now)
+                        target=next_slot((planner.previous,planner.current),now,lead=audio.schedule_lead(),future_intent=controller.intent)
                         if target is None: return
                         duration=min(.10,9/controller.intent.bpm)
                         audio.schedule(target,Event(0,duration,pitch,128,vel,True))
@@ -443,7 +446,7 @@ def main():
                     recorder.observe(now,v,controller.state)
                 lines=[f"movato / live engine2  {'FERMATA' if session.held else controller.state}  {len(controller.taps)}/4",
                     f"BPM {v.bpm:d} {controller.tempo_assist.state(now,v.bpm)} | {v.profile} | energy {v.energy:.2f} | register {v.register:.2f}",
-                    f"Input {controller.mode} / {'melody' if controller.mode=='melody' or (controller.mode=='auto' and auto_melody) else 'conducting' if controller.mode=='conduct' or (controller.mode=='auto' and controller.conducting) else 'drums'}",
+                    f"Input {controller.mode} / {'melody' if controller.mode=='melody' or (controller.mode=='auto' and auto_melody) else 'conducting' if controller.mode=='conduct' or (controller.mode=='auto' and controller.tempo_dynamic and controller.conducting) else 'drums'}",
                     f"Model {model_status} | AI {planner.model_phrases} | fallback {planner.fallback_phrases}",
                     f"Playing {planner.active_at(now).source if planner.active_at(now) else '-'} | flags {audio.flags} | late {audio.scheduler.late}",
                     f"Audio {a.quality} | callback {100*audio.callback_load:.0f}% | peak {audio.synth.peak:.2f}",
@@ -454,11 +457,13 @@ def main():
                     f"Calibration: move comfortably (K) | sensitivity {a.motion_sensitivity:.2f}" if calibration.active else f"Sensitivity {a.motion_sensitivity:.2f} | K calibrate in standby",
                     f"Form {director.state} | bars {director.bars:.1f} | V hold/resume | E prepare X release",
                     "A arm | SPACE kick/count | S snare/left cue | C roles | R reset | Q quit" if a.keyboard else
-                    "Raise hands; 4 right taps OR left downbeat | C roles | R reset | Q quit"]
+                    "Raise hands; 4 right taps | C roles | R reset | Q quit"]
+                input_role=('melody' if controller.mode=='melody' or (controller.mode=='auto' and auto_melody) else
+                    'conduct' if controller.mode=='conduct' or (controller.mode=='auto' and controller.tempo_dynamic and controller.conducting) else 'drums')
                 if not a.keyboard:
-                    draw_targets(cv2,image,lm,controller.state,tuple(h for h,t in hit_flash.items() if now-t<.18))
+                    draw_targets(cv2,image,lm,controller.state,tuple(h for h,t in hit_flash.items() if now-t<.18),input_role,a.drums)
                 display=panel(cv2,image,controller,planner,now,session.held,a.drums,last_drum,
-                    f"{'TRACKED' if tracking_ok else 'CHECK CAMERA / HANDS'} | {model_status}",a.debug_ui,lines)
+                    f"{'TRACKED' if tracking_ok else 'CHECK CAMERA / HANDS'} | {model_status}",a.debug_ui,lines,input_role,session.rearm_block)
                 cv2.imshow("movato / integrated live",display)
                 if camera_device: title(cv2,"movato / integrated live","movato / "+camera_device.label)
                 key=cv2.waitKey(1)&255
@@ -468,10 +473,12 @@ def main():
                 if key==ord("z"): a.debug_ui=not a.debug_ui
                 if key==ord("t") and controller.state=="STANDBY":
                     controller.tempo_dynamic=not controller.tempo_dynamic
+                    log.append({'tempo_mode':'follow' if controller.tempo_dynamic else 'fixed','time':now})
                     controller.tempo_assist.reset()
                     conductor.reset()
                 if key==ord("y") and controller.state=="STANDBY":
                     a.drums={"auto":"manual","manual":"off","off":"auto"}[a.drums]
+                    log.append({"drums":a.drums,"time":now})
                 if key==ord("k") and not a.keyboard and controller.state=="STANDBY":
                     calibration.begin(time.monotonic())
                     controller.reset()

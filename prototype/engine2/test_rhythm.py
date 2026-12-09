@@ -57,3 +57,21 @@ class RhythmTests(unittest.TestCase):
         s.note(11,.1,36,128,90,user=True);s.release()
         s.block(10,2000,f,lambda *_:None)
         self.assertEqual(f.calls,[])
+
+    def test_fixed_auto_gate_does_not_steal_kick(self):
+        c=Controller(120)
+        c.arm(0);c.cue(.1,'left');c.tick(.1)
+        c.update(1.,True,gate=True);c.update(1.4,True,gate=True)
+        self.assertEqual(c.hit(1.5,'right'),'kick')
+        c.tempo_dynamic=True
+        self.assertEqual(c.hit(1.6,'right'),'beat')
+    def test_default_live_four_count_can_disable_left_shortcut(self):
+        c=Controller(120,allow_left_cue=False);c.arm(0)
+        self.assertFalse(c.cue(.2,'left'))
+        self.assertEqual(c.state,'ARMED')
+        for t in (.5,1.,1.5,2.):c.hit(t,'right')
+        self.assertEqual(c.state,'SCHEDULED')
+    def test_future_grid_respects_output_lead(self):
+        _,ph=self.phrase()
+        self.assertAlmostEqual(next_slot((ph,),10.06,lead=.10),10.25)
+        self.assertAlmostEqual(next_slot((ph,),11.99,lead=.035,future_intent=Intent(100)),12.15)

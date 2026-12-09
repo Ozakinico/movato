@@ -212,6 +212,7 @@ class LiveAudio:
         import sounddevice as sd
         from audio_bank import Bank
         self.rate=rate
+        self.block_size=block
         self.scheduler=Scheduler(rate,programs,recorder)
         self.synth=Bank(soundfont,self.scheduler.channels,rate,block,quality,patches,sfizz_lib,max_sfz)
         self.flags=0
@@ -234,6 +235,13 @@ class LiveAudio:
         load=(time.perf_counter()-begin)*self.rate/max(1,frames)
         self.callback_load=.95*self.callback_load+.05*load
         self.callback_peak=max(self.callback_peak,load)
+
+    def schedule_lead(self):
+        # Reserve time for already queued output buffers. A scheduled drum must
+        # never deliberately target a beat that has already reached the DAC queue.
+        end=self.scheduler.last_block_end
+        queued=0. if end is None else max(0.,end-self.stream.time)
+        return max(.035,float(self.stream.latency)+2*self.block_size/self.rate,queued+.010)
 
     def schedule(self,at,note,style=None):
         target=self.stream.time+(at-time.monotonic())

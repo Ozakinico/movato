@@ -31,8 +31,9 @@ class Controller:
     Role gate: sustained raised/outward left hand selects conducting temporarily.
     Otherwise strikes are direct drums. These mappings are research hypotheses.
     """
-    def __init__(self,bpm=108.,tempo_assist=.75,tempo_dynamic=False):
+    def __init__(self,bpm=108.,tempo_assist=.75,tempo_dynamic=False,allow_left_cue=True):
         self.tempo_dynamic=tempo_dynamic
+        self.allow_left_cue=allow_left_cue
         self.tempo_assist=TempoAssist(tempo_assist)
         self.default_bpm=round(clamp(bpm,43.,210.))
         self.reset()
@@ -109,7 +110,7 @@ class Controller:
     def cue(self,now,hand="right"):
         if self.state not in ("ARMED","COUNT_IN"):
             return False
-        if hand=="left" and self.state=="ARMED":
+        if hand=="left" and self.state=="ARMED" and self.allow_left_cue:
             # A deliberate preparation + left downstroke. Default tempo is explicit,
             # not guessed from a single motion. Four right taps remain alternative.
             self.deadline=now
@@ -151,7 +152,7 @@ class Controller:
             self.beats.clear()
             self.tempo_assist.reset()
             return "melody"
-        conduct=self.mode=="conduct" or (self.mode=="auto" and self.conducting)
+        conduct=self.mode=="conduct" or (self.mode=="auto" and self.tempo_dynamic and self.conducting)
         if conduct and hand=="right":
             if self.tempo_dynamic:
                 self.intent=replace(self.intent,bpm=round(self.tempo_assist.tap(now,self.intent.bpm)))

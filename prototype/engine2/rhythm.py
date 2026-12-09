@@ -17,7 +17,7 @@ def slots(beats,swing=0.):
 def phrase_slots(phrase):
     return slots(phrase.beats,phrase.intent.swing)
 
-def next_slot(phrases,now,lead=.035):
+def next_slot(phrases,now,lead=.035,future_intent=None):
     """Next playable subdivision, not a past beat. Extrapolate one beat at a
     phrase boundary, using the last known tempo. Never fire off the grid."""
     phrases=tuple(p for p in phrases if p is not None)
@@ -26,8 +26,9 @@ def next_slot(phrases,now,lead=.035):
     last=max(phrases,key=lambda p:p.beats[-1] if p.beats else -1)
     if len(last.beats)>=2:
         b=last.beats[-1]
-        step=60/last.intent.bpm
-        candidates.extend(slots((b,b+step),last.intent.swing))
+        intent=future_intent or last.intent
+        step=60/intent.bpm
+        candidates.extend(slots((b,b+step),intent.swing))
     return next((t for t in candidates if t>=now+lead),None)
 
 def align_generated(notes,phrase):
