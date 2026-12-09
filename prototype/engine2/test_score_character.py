@@ -56,3 +56,12 @@ class CharacterTests(unittest.TestCase):
         a=s['groove'][0]
         self.assertTrue(any(n.pitch is None for v in a.voices if v.name.startswith('inner') for n in v.symbols))
         self.assertTrue(all(v.symbols[-1].end==a.ticks for v in a.voices))
+
+    def test_diagnostics_count_actual_score(self):
+        from compare_score_v3 import compare
+        report=compare(8,108,42)
+        for key in ('v2','v3'):
+            d=report[key]
+            self.assertEqual(sum(d['duration_counts'].values()),d['melody_attacks'])
+            self.assertGreaterEqual(d['accompaniment_off_melody_fraction'],0)
+            self.assertLessEqual(d['accompaniment_off_melody_fraction'],1)

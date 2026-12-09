@@ -28,6 +28,8 @@ def cell(meter,start,end,p,rng,kind,reference=()):
     if kind=='answer':target-=.20
     if kind=='develop':target+=.50
     if kind=='arrival':target-=.65
+    if p.flow>.78:target-=.32
+    if p.flow<.36:target+=.22
     minimum=240 if p.density>.70 else 480
     options=[]
     for slots in partitions(meter,start,end,minimum):
@@ -47,6 +49,7 @@ def cell(meter,start,end,p,rng,kind,reference=()):
                 cost+=.55 if len(notes)<2 else 0
             if kind=='arrival':
                 cost-=.50*min(2.,d[-1])
+            if p.flow>.78:cost+=.15*sum(x<1 for x in d)
             if kind=='answer' and reference:
                 ref=[s.duration for s in reference if not s.rest]
                 if ref and notes[0].duration==ref[0]:cost-=.25

@@ -20,6 +20,8 @@ def interlock(score,source,report,*,drive=.58,depth=.66,levels=()):
         if end<=start:return
         if pitch is None:dest.extend(rest_span(start,end-start,m,role='rest'))
         else:dest.extend(tied_note(start,end-start,pitch,m,velocity=vel,role=role,articulation=art))
+    remembered_pulse=None
+    prev_bass=None
     for span in report['harmony']:
         a,b=span['start'],span['end'];bar=a//m.ticks
         e=levels[bar] if levels else .5
@@ -27,6 +29,13 @@ def interlock(score,source,report,*,drive=.58,depth=.66,levels=()):
         d=local.get('drive',drive)
         dep=local.get('depth',depth)
         notes=[next(s.pitch for s in v.symbols if s.start<=a<s.end) for v in source_parts]
+        pcs=span['pitches']
+        # Remember a companion accent cell derived from the opening melody.
+        # Choose complementary half-beat positions; reuse on later returns.
+        if remembered_pulse is None:
+            pivot=(2 if m.numerator>=3 else 1)*PPQ
+            remembered_pulse=tuple(t for t in range(PPQ//2,pivot,PPQ//2) if t not in attacks)
+            if not remembered_pulse:remembered_pulse=(PPQ//2,)
         # Bass states the harmony at the boundary, then articulates a shared
         # pulse when drive warrants it. Use a held bass for quiet phrases.
         if d<.45 or e<.32:
@@ -34,7 +43,14 @@ def interlock(score,source,report,*,drive=.58,depth=.66,levels=()):
         else:
             cuts=[a]+[t for t in range(a+PPQ,b,PPQ) if m.weight(t)>=3 or (t not in attacks and d>.64)]
             for i,(t,end) in enumerate(zip(cuts,cuts[1:]+[b])):
-                write(out['bass'],t,end,notes[0],round(55+18*e+(4 if i==0 else 0)),'bass','normal')
+                pitch=notes[0]
+                # In an animated passage an internal bass attack may move
+                # to the fifth. The actual chord boundary keeps its inversion.
+                if i>0 and d>.69 and t not in attacks:
+                    opts=[q for q in range(35,53) if q%12==pcs[2]]
+                    pitch=min(opts,key=lambda q:abs(q-(prev_bass if prev_bass is not None else notes[0])))
+                write(out['bass'],t,end,pitch,round(55+18*e+(4 if i==0 else 0)),'bass','normal')
+                prev_bass=pitch
         # Keep one harmonic support, the other voice answers at subdivisions
         # in the gaps. Avoid a wall of equally accented simultaneous onsets.
         if d<.45 or dep<.32:
@@ -51,8 +67,10 @@ def interlock(score,source,report,*,drive=.58,depth=.66,levels=()):
             for j,(t,end) in enumerate(zip(cuts,cuts[1:])):
                 strong=m.weight(t)>=3
                 during=any(n.start<=t<stop for n,stop,_ in lead)
-                pulse=(t not in attacks and (j%2==1 or not during))
-                active=(j==0 or (pulse and (d>.60 or j%4==1)))
+                pivot=(2 if m.numerator>=3 else 1)*PPQ
+                companion=(t%m.ticks)%pivot in remembered_pulse
+                pulse=t not in attacks and (companion or (not during and j%2==1))
+                active=(j==0 or (pulse and (d>.55 or j%4==1)))
                 write(out[name],t,end,notes[other+1] if active else None,
                     round(40+17*e+(3 if strong else 0)),'inner','normal')
     voices=[]

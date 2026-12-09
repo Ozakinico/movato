@@ -44,6 +44,8 @@ jobs:
       - run: python audition_score_v2.py --bars 12 --seed 42 --output auditions/score-v2
       - run: python audition_score_v2.py --stage ensemble --bars 8 --meter 3 --key A --mode minor --seed 43 --curve rhythmic --output auditions/score-v2-minor
       - run: python audition_score_v3.py --bars 12 --seed 42 --output auditions/score-v3
+      - run: python compare_score_v3.py --seed 42
+      - run: python compare_score_v3.py --seed 43
       - run: python audition_score_v3.py --stage ensemble --bars 8 --meter 3 --key A --mode minor --seed 43 --curve rhythmic --output auditions/score-v3-minor
       - uses: actions/upload-artifact@v4
         with:
