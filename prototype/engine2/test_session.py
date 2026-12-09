@@ -62,3 +62,23 @@ class SessionTests(unittest.TestCase):
         for i in range(500):
             self.s.tick(10+i)
         self.assertEqual(self.c.state,"PERFORMING")
+
+    def test_lookahead_does_not_commit_future(self):
+        self.p.take(11.95,self.c.intent,lambda *_:[Event(0,.3,99,0)],self.d)
+        self.assertEqual(self.d.bars,0)
+        self.assertEqual(self.p.active_at(11.99).origin,10)
+        self.p.direct_hit(11.98,38,100)
+        self.p.advance(12,self.d)
+        self.assertEqual(self.d.bars,1)
+        self.assertTrue(any(n.pitch==38 for n in self.p.history))
+        self.assertFalse(any(n.pitch==99 for n in self.p.history))
+    def test_short_performance_cadence_not_fixed_key(self):
+        self.s.prepare(10.1)
+        self.assertTrue(self.s.landing_notes)
+        self.assertEqual({x.note.pitch%12 for x in self.s.landing_notes},{0})
+    def test_cancel_after_landing_retains_direct(self):
+        self.p.direct_hit(10.1,38,90)
+        self.s.prepare(10.2)
+        self.s.cancel(10.8)
+        req=self.p.request(self.c.intent)
+        self.assertTrue(any(n.pitch==38 and n.locked for n in req.history))

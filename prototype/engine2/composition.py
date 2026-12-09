@@ -23,7 +23,6 @@ class Director:
         self.key_candidate=None
         self.key_votes=0
         self.section_bars=0.
-        self.lead_memory=[]
         self.hist=[0.]*12
         self.last=()
         self.bars=0
@@ -145,7 +144,7 @@ class Director:
         else:
             root=min(tail,key=lambda n:n.pitch).pitch%12
             pcs=tuple(dict.fromkeys([root]+[n.pitch%12 for n in sorted(tail,key=lambda n:-n.velocity)]))[:3]
-        target=min((p for p in range(48,85) if p%12 in pcs),key=lambda p:abs(p-recent.pitch))
+        target=min((p for p in range(48,85) if p%12 in pcs),key=lambda p:abs(p-recent.pitch)+(.0 if p%12==root else 2.5))
         low=min((p for p in range(33,55) if p%12==root),key=lambda p:abs(p-43))
         v=round(50+32*intent.energy)
         out=[Event(0,duration,target,lead,v),Event(0,duration,low,bass,max(1,v-12))]

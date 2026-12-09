@@ -29,6 +29,24 @@ class Fallback:
     def __init__(self,seed,programs):
         self.engine=Engine(seed)
         self.programs=programs
+        self.seed=seed
+
+    def align(self,director):
+        key=director.tonal()
+        if key is not None and key!=(self.engine.tonic,self.engine.mode):
+            index=self.engine.index
+            self.engine=Engine(self.seed+index,mode=key[1],tonic=key[0])
+            self.engine.index=index
+        if director.last:
+            lead=[n for n in director.last if n.program==self.programs[0]]
+            if lead:
+                self.engine.last_pitch=max(lead,key=lambda n:n.end).pitch
+            bass=[n for n in director.last if n.program==self.programs[1]]
+            if bass:
+                pc=max(bass,key=lambda n:n.end).pitch%12
+                root=next((i for i in range(7) if self.engine.pc(i)==pc),None)
+                if root is not None:
+                    self.engine.roots=[root]
 
     def __call__(self,intent,bars):
         result=[]
@@ -241,15 +259,15 @@ def main():
                     if planner.boundary is None:
                         planner.begin(controller.deadline)
                         fallback=Fallback(a.seed,a.programs)
-                    if planner.due(now,lookahead=0.):
+                    planner.advance(now,director)
+                    if planner.due(now):
+                        fallback.align(director)
                         phrase=planner.take(now,controller.intent,fallback,director)
                         theme=director.recall(phrase.intent,phrase.seconds) if phrase.source=="fallback" else ()
                         notes=weave_theme(phrase.notes,theme,phrase.intent.profile,len(a.programs)) if theme else phrase.notes
                         played=plan_playing(notes,phrase.intent,patches)
                         if theme:
-                            # Record an internal recall on the phrase; memory advances only after playback.
-                            from live_plan import Request
-                            phrase=replace(phrase,request=Request(planner.epoch,0,phrase.intent,phrase.seconds,(),0.,theme))
+                            phrase=replace(phrase,recall=theme)
                         for item in played:
                             n=item.note
                             audio.schedule(phrase.origin+n.start,n,item.style)
@@ -272,15 +290,13 @@ def main():
                         if values is not None:
                             audio.expression(values,exclude=(a.direct_program,))
                 elif planner.boundary is not None and controller.state not in ("ENDING","RELEASING"):
-                    planner.reset()
-                    audio.reset()
-                    expression.reset()
+                    session.reset()
                 v=controller.intent
                 lines=[f"movato / live engine2  {controller.state}  {len(controller.taps)}/4",
                     f"BPM {v.bpm:.1f} | {v.profile} | energy {v.energy:.2f} | register {v.register:.2f}",
                     f"Input {controller.mode} / {'conducting' if controller.conducting else 'drums'}",
                     f"Model {model_status} | AI {planner.model_phrases} | fallback {planner.fallback_phrases}",
-                    f"Playing {planner.current.source if planner.current else '-'} | flags {audio.flags} | late {audio.scheduler.late}",
+                    f"Playing {planner.active_at(now).source if planner.active_at(now) else '-'} | flags {audio.flags} | late {audio.scheduler.late}",
                     f"Audio {a.quality} | callback {100*audio.callback_load:.0f}% | peak {audio.synth.peak:.2f}",
                     f"Motion {a.motion} | hands {hand_count}/2 | pose {motion_ms[0]:.0f}ms hand {motion_ms[1]:.0f}ms",
                     f"Form {director.state} | bars {director.bars:.1f} | theme {director.theme is not None} | E prepare X release",

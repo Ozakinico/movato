@@ -14,6 +14,7 @@ class Request:
     history_seconds: float
     theme: tuple=()
     tonal: tuple|None=None
+    target: float|None=None
 
 
 @dataclass(frozen=True)
@@ -24,6 +25,7 @@ class Phrase:
     intent: Intent
     notes: tuple
     request: Request|None=None
+    recall: tuple=()
 
 
 class Planner:
@@ -42,6 +44,7 @@ class Planner:
         self.epoch+=1
         self.boundary=None
         self.current=None
+        self.previous=None
         self.history=()
         self.history_seconds=0.
         self.history_origin=0.
@@ -66,22 +69,29 @@ class Planner:
 
     def resume(self,origin):
         self.invalidate()
-        self.current=None
+        self.current=self.previous=None
         self.boundary=origin
 
+    def active_at(self,now):
+        if self.current is not None and now>=self.current.origin:
+            return self.current
+        return self.previous
+
     def material_until(self,now):
-        if self.current is None:
+        p=self.active_at(now)
+        if p is None:
             return self.history
-        p=self.current
         cutoff=max(0.,min(p.seconds,now-p.origin))
         notes=tuple(replace(n,duration=min(n.duration,cutoff-n.start))
             for n in p.notes if n.start<cutoff)
-        return notes or self.history
+        direct=tuple(replace(n,start=n.start-p.origin,duration=min(n.duration,p.origin+cutoff-n.start))
+            for n in self.direct if p.origin<=n.start<p.origin+cutoff)
+        return notes+direct or self.history
 
-    def commit_until(self,now,director):
-        if self.current is None:
+    def commit_until(self,now,director,phrase=None):
+        p=phrase or self.active_at(now)
+        if p is None:
             return
-        p=self.current
         cutoff=max(0.,min(p.seconds,now-p.origin))
         if cutoff<=0 or self.committed_origin==p.origin:
             return
@@ -96,10 +106,17 @@ class Planner:
         self.committed_origin=p.origin
         self.committed_until=cutoff
         self.direct=[n for n in self.direct if n.start>=p.origin+cutoff]
-        if p.request and p.request.theme and any(
-            n.program==t.program and n.pitch==t.pitch for n in notes for t in p.request.theme):
+        motif=p.recall or (p.request.theme if p.request else ())
+        if motif and all(any(n.program==t.program and n.pitch==t.pitch for n in notes) for t in motif):
             director.returned()
         director.observe(self.history,p.intent,bars=cutoff/p.seconds*self.bars)
+
+    def advance(self,now,director):
+        if self.previous is not None and now>=self.previous.origin+self.previous.seconds:
+            self.commit_until(self.previous.origin+self.previous.seconds,director,self.previous)
+            self.previous=None
+        if self.current is not None and now>=self.current.origin+self.current.seconds:
+            self.commit_until(self.current.origin+self.current.seconds,director,self.current)
 
     def duration(self,intent):
         return self.bars*240/intent.bpm
@@ -120,7 +137,7 @@ class Planner:
             end=min(n.end,self.history_seconds)
             if end>start:
                 context.append(replace(n,start=start-cutoff,duration=end-start))
-        req=Request(self.epoch,self.sequence,intent,duration,tuple(context),window)
+        req=Request(self.epoch,self.sequence,intent,duration,tuple(context),window,target=self.boundary)
         self.pending=req
         return req
 
@@ -139,7 +156,7 @@ class Planner:
             self.pending=None
 
     def direct_hit(self,now,pitch,velocity,program=128,duration=.12):
-        if self.current is not None:
+        if self.boundary is not None or self.current is not None:
             self.direct.append(Event(now,duration,pitch,program,velocity,True))
             self.direct=self.direct[-256:]
 
@@ -150,7 +167,7 @@ class Planner:
         if not self.due(now):
             return None
         if director is not None:
-            self.commit_until(now,director)
+            self.advance(now,director)
         elif self.current is not None:
             self.history=self.current.notes
             self.history_seconds=self.current.seconds
@@ -163,7 +180,7 @@ class Planner:
         if self.ready is not None:
             req,notes=self.ready
             self.ready=None
-            if (req.epoch==self.epoch and self.sequence-req.sequence<=1 and abs(req.intent.energy-intent.energy)<=.40
+            if (req.epoch==self.epoch and (req.target is None or self.boundary-req.target<=max(8.,2*req.seconds)) and abs(req.intent.energy-intent.energy)<=.40
                 and abs(req.intent.register-intent.register)<=.40
                 and .7<=intent.bpm/req.intent.bpm<=1.43
                 and abs(req.intent.articulation-intent.articulation)<=.40
@@ -179,6 +196,8 @@ class Planner:
         if chosen is None:
             chosen=Phrase("fallback",origin,duration,intent,tuple(fallback(intent,self.bars)))
             self.fallback_phrases+=1
+        if director is not None and self.current is not None and self.current.origin+self.current.seconds>now:
+            self.previous=self.current
         self.current=chosen
         self.boundary=origin+duration
         return chosen

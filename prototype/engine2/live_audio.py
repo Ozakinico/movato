@@ -57,6 +57,11 @@ class Scheduler:
                     synth.all_sounds_off(ch)
                 if hasattr(synth,"reset_room"):
                     synth.reset_room()
+                if hasattr(synth,"cc"):
+                    for ch in self.channels.values():
+                        if ch!=9:
+                            synth.cc(ch,1,0)
+                            synth.cc(ch,11,100)
             elif cmd[0]=="transition":
                 _,epoch,at=cmd
                 if epoch==self.epoch:

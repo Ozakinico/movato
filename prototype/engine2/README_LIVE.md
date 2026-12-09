@@ -78,3 +78,7 @@ python render_playing.py auditions/first.mid --soundfont /path/to/gm.sf2 --bank 
 ## 身体認識と終結
 
 --motion full（標準）/lite/heavy、--camera-height 720（標準）/480/1080、--no-hands。身体33点と両手各21点、手首対応付け、指の開き具合の適応平滑化。手が認識できる場合は旋律入力に人差し指先を使用。両手を開き胸付近で内側に収めて終結準備、両手を閉じてカットオフ。手が消えるだけでは終わらない。E準備/取消、Xカットオフ、R即時リセット。Composition Directorは長さを固定せず主題記憶と変奏を行う。操作閾値、推論負荷、実際の自然さは要実機検証。[仕様](../../docs/MOTION_COMPOSITION.md)。
+
+## 統合機能版の確認
+
+Sessionによる終了・取消・再開の状態遷移、次小節の先読みと演奏済み記憶を分離。補助エンジンは推定調性と直前旋律に合わせる。認識、実際の音質、負荷の評価は別工程。設計レビューと受入項目は [REVIEW_PHASE1_4.md](../../docs/REVIEW_PHASE1_4.md)。

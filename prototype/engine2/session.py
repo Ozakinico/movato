@@ -26,9 +26,10 @@ class Session:
         if self.controller.state!="PERFORMING":
             return False
         p=self.planner
-        self.prior=p.current
-        beat=60/(p.current.intent.bpm if p.current else self.controller.intent.bpm)
-        origin=p.current.origin if p.current else now
+        p.advance(now,self.director)
+        self.prior=p.active_at(now)
+        beat=60/(self.prior.intent.bpm if self.prior else self.controller.intent.bpm)
+        origin=self.prior.origin if self.prior else now
         self.landing=origin+max(0,math.ceil((now+.025-origin)/beat))*beat
         # Only material before landing informs the cadence. Do not learn future notes.
         material=p.material_until(self.landing)
@@ -61,6 +62,7 @@ class Session:
             return False
         p=self.planner
         # Preserve only material which had time to play, including any landing.
+        p.advance(min(now,self.landing),self.director)
         p.commit_until(min(now,self.landing),self.director)
         if self.landing_notes and now>self.landing:
             duration=now-self.landing
@@ -68,9 +70,10 @@ class Session:
                 for x in self.landing_notes if x.note.start<duration)
             if notes:
                 self.director.observe(notes,self.controller.intent,bars=0)
-                p.history=notes
-                p.history_seconds=min(duration, max(n.end for n in notes))
-                p.history_origin=self.landing
+                prior_end=self.landing-p.history_origin
+                old=tuple(n for n in p.history if n.start<prior_end)
+                p.history=old+tuple(replace(n,start=n.start+prior_end) for n in notes)
+                p.history_seconds=prior_end+min(duration,max(n.end for n in notes))
         self.audio.release()
         p.resume(now+.10)
         self.controller.state="PERFORMING"
