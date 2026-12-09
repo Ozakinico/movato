@@ -68,3 +68,18 @@ class MelodyPhraseTests(unittest.TestCase):
         b,_=c.compose(4,108,p,candidates=3,closing=True)
         self.assertEqual(c.subject,original)
         self.assertLessEqual(abs(a.notes[-1].pitch-b.notes[0].pitch),7)
+
+    def test_lyrical_rhythm_has_structural_duration_and_contrast(self):
+        for seed in (7,42,43,91):
+            ns,trace,_=audition(12,6,108,seed,'intimate',40,candidates=4)
+            m=metrics(ns,108)
+            self.assertGreaterEqual(m['held_fraction'],.25)
+            self.assertGreaterEqual(m['median_note_beats'],.90)
+            self.assertGreater(len({round(n.duration*108/60,1) for n in ns}),2)
+    def test_tempo_scales_attack_density(self):
+        _,p=expression('intimate',2,8,108)
+        a=PhraseComposer(42);b=PhraseComposer(42)
+        s=a.new_subject(p)
+        fast=b.make_rhythm(8,p,s,210)
+        slow=a.make_rhythm(8,p,s,70)
+        self.assertLessEqual(len(fast),len(slow))

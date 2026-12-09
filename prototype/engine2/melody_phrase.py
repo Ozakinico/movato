@@ -56,6 +56,7 @@ def metrics(notes,bpm):
         wide_zigzag_fraction=round(zags/max(1,len(steps)-1),3),
         median_note_beats=round(median(n.duration*bpm/60 for n in ns),3),
         median_gap_beats=round(median(max(0,b.start-a.end)*bpm/60 for a,b in zip(ns,ns[1:])),3) if steps else 0,
+        held_fraction=round(sum(n.duration*bpm/60>=1.25 for n in ns)/len(ns),3),
         distinct_pitches=len({n.pitch for n in ns}))
 
 def neural_subjects(notes,program,bpm):
@@ -114,50 +115,63 @@ class PhraseComposer:
         c=b-direction*self.rng.choice((1,2,3))
         if self.rng.random()<.3:c=b+direction*2
         return Subject((0,a,b,c))
-    def make_rhythm(self,bars,p,subject):
+    def make_rhythm(self,bars,p,subject,bpm):
         total=4*bars;out=[]
-        # Two-bar question/answer cells share rhythmic identity; later cells
-        # change the length of one attack or leave a breath.
-        target=2.5+2.4*p.density
-        if p.flow>.72:target-=.6
-        target*=min(1.15,max(.72,115/p.bpm)) if hasattr(p,'bpm') else 1.
+        # Choose a two-bar rhythmic cell as a whole, including a structural
+        # long note. The count is a range, not a note-by-note density impulse.
+        lyrical=p.flow>.65 and p.drive<.65
+        target=(2.15+2.7*p.density)*min(1.15,max(.72,115/bpm))
+        if lyrical:target-=.45
         first_pattern=None
         for group,start in enumerate(range(0,total,8)):
             span=min(8,total-start)
             final=start+span==total
-            breath=.25 if final else (.25 if group%2==1 and p.flow>.55 else 0.)
+            breath=.25 if final or (group%2==1 and lyrical) else 0.
             pickup=.5 if group==0 and self.rng.random()<.25 else 0.
             end=span-breath
-            lengths=[]
-            left=end-pickup
-            if first_pattern is not None and span==8 and group%2==1:
-                lengths=list(first_pattern)
-                # Keep opening rhythm, answer with a different landing.
-                if len(lengths)>2 and lengths[-2]>=.75:
-                    lengths[-2]-=.25;lengths[-1]+=.25
-                factor=(end-pickup)/sum(lengths)
-                lengths=[round(x*factor*4)/4 for x in lengths]
-                lengths[-1]+=end-pickup-sum(lengths)
-                if min(lengths)<.5:lengths=[]
-            if not lengths:
-                if group==0 and subject.rhythm:
-                    for x in subject.rhythm:
-                        if left-x<2.:break
-                        lengths.append(x);left-=x
-                while left>.001:
-                    if left<=2.25 and final:
-                        lengths.append(left);break
-                    options=[x for x in (.5,.75,1.,1.25,1.5,2.,2.5,3.) if x<=left and (left-x<.001 or left-x>=.5)]
-                    if not options:
-                        lengths.append(left);break
-                    average=4/max(1.5,target)
-                    weights=[math.exp(-abs(x-average)*1.15)*(1.3 if x in (1.,1.5,2.) else 1.) for x in options]
-                    if final:weights=[w*(.35 if 0<left-x<1.25 else 1) for x,w in zip(options,weights)]
-                    x=self.rng.choices(options,weights)[0];lengths.append(x);left-=x
+            units=round((end-pickup)*4)
+            minimum=2
+            goal=max(2,min(10,round(span/4*target)))
+            if lyrical:goal=min(goal,5 if span==8 else 3)
+            counts=list(range(max(2,goal-1),min(10,goal+1,units//minimum)+1))
+            if not counts:counts=[2]
+            candidates=[]
+            # Build alternative partitions with deliberate terminal duration,
+            # then compare the whole group for rhythm identity and variety.
+            for _ in range(22):
+                count=self.rng.choice(counts)
+                left=units
+                lengths=[]
+                for k in range(count-1):
+                    reserve=minimum*(count-k-2)+(6 if lyrical or final else 3)
+                    opts=[x for x in (2,3,4,5,6,8,10,12) if x<=left-reserve]
+                    if not opts:break
+                    avg=units/count
+                    neural=subject.rhythm[k]*4 if k<len(subject.rhythm) and group==0 else None
+                    ref=first_pattern[k]*4 if first_pattern and k<len(first_pattern) and group%2==1 else None
+                    weights=[math.exp(-abs(x-avg)*.16-(.22*abs(x-neural) if neural is not None else 0)-(.20*abs(x-ref) if ref is not None else 0)) for x in opts]
+                    x=self.rng.choices(opts,weights)[0];lengths.append(x);left-=x
+                if len(lengths)!=count-1 or left<minimum:continue
+                lengths.append(left)
+                if lyrical and max(lengths)<6:continue
+                if final and lengths[-1]<6:continue
+                score=.20*abs(count-goal)+.07*max(0,max(lengths)-12)
+                if lyrical:score+=.25*sum(x<4 for x in lengths)
+                score-=.16*min(3,len(set(lengths)))
+                if group%2==1 and first_pattern:
+                    score+=.13*sum(abs(x/4-y) for x,y in zip(lengths[:2],first_pattern[:2]))
+                    score+=.12*abs(len(lengths)-len(first_pattern))
+                if subject.rhythm and group==0:
+                    score+=.08*sum(abs(x/4-y) for x,y in zip(lengths,subject.rhythm))
+                candidates.append((score+self.rng.random()*.36,lengths))
+            if candidates:
+                _,lengths=min(candidates,key=lambda x:x[0])
+                lengths=[x/4 for x in lengths]
+            else:
+                lengths=[(end-pickup)/2]*2
             if group==0 and span==8:first_pattern=tuple(lengths)
             t=start+pickup
             for i,d in enumerate(lengths):
-                if d<=0:continue
                 out.append(Attack(t,d,group,i,i==len(lengths)-1 and breath>0))
                 t+=d
         return tuple(out)
@@ -212,6 +226,13 @@ class PhraseComposer:
                         if len(seq)>=3 and q==seq[-3] and prev==seq[-2]:penalty+=.65
                         if d==0:penalty+=.32+reps*.55
                     if a.index==0 or a.span>=1.5:penalty+=0 if q%12 in stable else .20
+                    # Match the first realised cell's interval contour in
+                    # the answering group; permit a different final landing.
+                    if a.group%2==1 and 0<a.index<=2 and len(seq)>a.index:
+                        first_indices=[k for k,t in enumerate(attacks[:i]) if t.group==a.group-1]
+                        if len(first_indices)>a.index:
+                            expected=seq[first_indices[a.index]]-seq[first_indices[a.index-1]]
+                            penalty+=.24*abs(d-expected)
                     if a.index>0 and motif_index>0 and seq:
                         expected=subject.intervals[motif_index]-subject.intervals[motif_index-1]
                         if a.group%2 and motif_index>=2:expected*=.45
@@ -236,7 +257,7 @@ class PhraseComposer:
             movement=sum(abs(d)<=2 and d!=0 for d in ds)/max(1,len(ds))
             return cost/len(seq)+.14*max(0,5-span)+.08*max(0,span-width)+.14*max(0,.40-movement)*10+.28*max(0,4-len(set(seq)))
         chosen=min(beams,key=lambda x:(final_score(x),x[1]))
-        return chosen[1]
+        return chosen[1],final_score(chosen)
     def compose(self,bars,bpm,p,proposals=(),*,closing=False,candidates=5):
         if not 4<=bars<=8:raise ValueError('phrase length must be 4–8 bars')
         if not 43<=bpm<=210 or not 2<=candidates<=12:raise ValueError('invalid tempo or candidate count')
@@ -256,9 +277,10 @@ class PhraseComposer:
             subject=subjects[i%len(subjects)]
             shape=self.rng.choice(('arch','rise','fall','wave'))
             if self.previous_shape==shape and i%2==0:shape='wave' if shape!='wave' else 'arch'
-            attacks=self.make_rhythm(bars,p,subject)
-            seq=self.search(attacks,bars,p,subject,shape,closing,center)
-            if not seq:continue
+            attacks=self.make_rhythm(bars,p,subject,bpm)
+            solved=self.search(attacks,bars,p,subject,shape,closing,center)
+            if not solved:continue
+            seq,line_cost=solved
             beat=60/bpm;ns=[]
             for j,(a,q) in enumerate(zip(attacks,seq)):
                 # Durations reflect phrasing; repeated pitches retain a tiny
@@ -273,10 +295,11 @@ class PhraseComposer:
             m=metrics(ns,bpm)
             # Shape ranking complements local search. Penalize both directionless
             # zigzag and near-static lines; don't optimize for zero leaps.
-            score=2.8*m['wide_zigzag_fraction']+1.35*max(0,m['leap_fraction']-.18)
+            score=.36*line_cost+2.8*m['wide_zigzag_fraction']+1.35*max(0,m['leap_fraction']-.18)
             score+=.65*max(0,m['reversal_fraction']-.50)+.12*max(0,5-m['range_semitones'])
             score+=.4*max(0,4-m['distinct_pitches'])+.45*max(0,.62-m['step_or_repeat_fraction'])
             if m['leap_recovery_fraction'] is not None:score+=.28*(1-m['leap_recovery_fraction'])
+            if p.flow>.65 and p.drive<.65:score+=.40*max(0,.35-m['held_fraction'])
             if self.subject is not None and subject.intervals!=self.subject.intervals:score+=.24
             # Small preference for meaningful neural material, not guaranteed acceptance.
             if subject.source=='ai':score-=.06
