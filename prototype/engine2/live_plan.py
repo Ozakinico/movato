@@ -2,6 +2,7 @@
 from dataclasses import dataclass,replace
 from events import Event
 from live_controls import Intent
+from rhythm import merge_history
 
 
 @dataclass(frozen=True)
@@ -51,6 +52,7 @@ class Planner:
         self.history_seconds=0.
         self.history_origin=0.
         self.direct=[]
+        self.quantized=set()
         self.pending=None
         self.ready=None
         self.sequence=0
@@ -99,7 +101,7 @@ class Planner:
             for n in p.notes if n.start<cutoff)
         direct=tuple(replace(n,start=n.start-p.origin,duration=min(n.duration,p.origin+cutoff-n.start))
             for n in self.direct if p.origin<=n.start<p.origin+cutoff)
-        return notes+direct or self.history
+        return merge_history(notes,direct) or self.history
 
     def commit_until(self,now,director,phrase=None):
         p=phrase or self.active_at(now)
@@ -113,12 +115,13 @@ class Planner:
         direct=tuple(replace(n,start=n.start-p.origin,
             duration=min(n.duration,p.origin+cutoff-n.start))
             for n in self.direct if p.origin<=n.start<p.origin+cutoff)
-        self.history=notes+direct
+        self.history=merge_history(notes,direct)
         self.history_seconds=cutoff
         self.history_origin=p.origin
         self.committed_origin=p.origin
         self.committed_until=cutoff
         self.direct=[n for n in self.direct if n.start>=p.origin+cutoff]
+        self.quantized.intersection_update(self.direct)
         motif=p.recall or (p.request.theme if p.request else ())
         if motif and all(any(n.program==t.program and n.pitch==t.pitch for n in notes) for t in motif):
             director.returned()
@@ -149,6 +152,14 @@ class Planner:
         self.previous=update(self.previous)
         self.current=update(self.current)
         if self.boundary is not None: self.boundary=warp(self.boundary)
+        # Quantized drum hits follow the same future beat warp; immediate melody does not.
+        updated=[];quantized=set()
+        for n in self.direct:
+            if n in self.quantized:
+                n=replace(n,start=warp(n.start),duration=warp(n.end)-warp(n.start))
+                quantized.add(n)
+            updated.append(n)
+        self.direct=updated;self.quantized=quantized
 
     def duration(self,intent):
         return self.bars*240/intent.bpm
@@ -187,10 +198,15 @@ class Planner:
         if self.pending==req:
             self.pending=None
 
-    def direct_hit(self,now,pitch,velocity,program=128,duration=.12):
+    def direct_hit(self,now,pitch,velocity,program=128,duration=.12,quantized=False):
         if self.boundary is not None or self.current is not None:
-            self.direct.append(Event(now,duration,pitch,program,velocity,True))
+            n=Event(now,duration,pitch,program,velocity,True)
+            if quantized:
+                self.direct=[x for x in self.direct if not (x in self.quantized and x.pitch==pitch and abs(x.start-now)<.018)]
+                self.quantized.add(n)
+            self.direct.append(n)
             self.direct=self.direct[-256:]
+            self.quantized.intersection_update(self.direct)
 
     def due(self,now,lookahead=.10):
         return not self.paused and self.boundary is not None and now+lookahead>=self.boundary

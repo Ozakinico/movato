@@ -36,7 +36,7 @@ class MotionExpressionTests(unittest.TestCase):
         self.assertIsNotNone(a)
         self.assertGreater(a.activity,0.1)
     def test_tempo_control_preserves_new_axes(self):
-        c=Controller(100);c.arm(0);c.cue(.1,'left');c.tick(.1)
+        c=Controller(100,tempo_dynamic=True);c.arm(0);c.cue(.1,'left');c.tick(.1)
         c.intent=replace(c.intent,density=.8,flow=.2)
         c.set_mode('conduct')
         for t in (.5,1.,1.5,2.): c.hit(t,'right')

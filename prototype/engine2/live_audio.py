@@ -26,6 +26,7 @@ class Scheduler:
         self.ids=itertools.count()
         self.active={}
         self.direct_ids=set()
+        self.user_ids=set()
         self.epoch=0
         self.late=0
 
@@ -53,10 +54,10 @@ class Scheduler:
         self.epoch+=1
         self.commands.put(("release",self.epoch))
 
-    def note(self,at,duration,pitch,program,velocity,style=None):
+    def note(self,at,duration,pitch,program,velocity,style=None,user=False):
         if program not in self.channels or duration<=0:
             return
-        self.commands.put(("note",self.epoch,at,duration,self.channels[program],pitch,velocity,next(self.ids),style))
+        self.commands.put(("note",self.epoch,at,duration,self.channels[program],pitch,velocity,next(self.ids),style,user))
 
     def expression(self,program,number,value):
         if program in self.channels and program!=128:
@@ -76,6 +77,7 @@ class Scheduler:
                 self.hold_anchor=None
                 self.active.clear()
                 self.direct_ids.clear()
+                self.user_ids.clear()
                 for ch in self.channels.values():
                     synth.all_sounds_off(ch)
                 if hasattr(synth,"reset_room"):
@@ -118,6 +120,7 @@ class Scheduler:
                     self.events=[e for e in self.events if e[0]<at]
                     heapq.heapify(self.events)
                     self.direct_ids.intersection_update(e[2] for e in self.events)
+                    self.user_ids.intersection_update(e[2] for e in self.events)
                     heapq.heappush(self.events,(at,-1,next(self.ids),-1,-1,0,None))
             elif cmd[0]=="release":
                 self.events.clear()
@@ -133,7 +136,7 @@ class Scheduler:
                 if epoch==self.epoch:
                     synth.cc(ch,number,value)
             else:
-                _,epoch,at,duration,ch,pitch,vel,ident,style=cmd
+                _,epoch,at,duration,ch,pitch,vel,ident,style,user=cmd
                 if epoch!=self.epoch:
                     continue
                 # None denotes a direct hit at the next available output block.
@@ -148,6 +151,20 @@ class Scheduler:
                     self.late+=1
                     at=start
                 if direct: self.direct_ids.add(ident)
+                if user or direct: self.user_ids.add(ident)
+                if ch==9 and not direct:
+                    # Coalesce scheduled automatic/manual hits of the same instrument
+                    # on the same grid position. A manual hit takes precedence.
+                    matches=[e for e in self.events+self.held if e[1]==1 and e[3]==ch and e[4]==pitch and abs(e[0]-at)<=.018]
+                    if matches:
+                        if not user and any(e[2] in self.user_ids for e in matches):
+                            self.user_ids.discard(ident)
+                            continue
+                        ids={e[2] for e in matches}
+                        self.events=[e for e in self.events if e[2] not in ids]
+                        self.held=[e for e in self.held if e[2] not in ids]
+                        self.user_ids.difference_update(ids)
+                        heapq.heapify(self.events)
                 for event in ((at,1,ident,ch,pitch,vel,style),(end,0,ident,ch,pitch,0,None)):
                     if not direct and self.hold_anchor is not None and event[0]>self.hold_anchor:
                         self.held.append(event)
@@ -177,9 +194,10 @@ class Scheduler:
                     synth.articulate(ch,style,not any(other[0]==ch and other!=key for other in self.active))
                 self.active[key]=ident
                 synth.noteon(ch,pitch,vel)
-                self.trace(actual,'on',ch,pitch,vel,ident in self.direct_ids)
+                self.trace(actual,'on',ch,pitch,vel,ident in self.user_ids)
             else:
                 self.direct_ids.discard(ident)
+                self.user_ids.discard(ident)
                 if self.active.get(key)==ident:
                     synth.noteoff(ch,pitch)
                     self.trace(actual,'off',ch,pitch)
@@ -219,7 +237,7 @@ class LiveAudio:
 
     def schedule(self,at,note,style=None):
         target=self.stream.time+(at-time.monotonic())
-        self.scheduler.note(target,note.duration,note.pitch,note.program,note.velocity,style)
+        self.scheduler.note(target,note.duration,note.pitch,note.program,note.velocity,style,user=note.locked)
 
     def expression(self,values,exclude=()):
         for program in self.scheduler.programs:

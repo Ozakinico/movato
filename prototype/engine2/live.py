@@ -26,6 +26,8 @@ from colors import add_colors
 from recording import Recorder
 from calibration import Calibration,conduct_gate
 from harmony_plan import plan_harmony
+from rhythm import next_slot,align_generated,accompaniment
+from guide import draw_targets,panel
 
 # Preserve and reuse ONLY the motion probe and fallback from movato, not melo.
 PHASE1=Path(__file__).resolve().parent.parent/"phase1"
@@ -114,7 +116,11 @@ def main():
     p.add_argument("--no-hands",action="store_true")
     p.add_argument("--camera-height",type=int,choices=(480,720,1080),default=720)
     p.add_argument("--seed",type=int,default=42)
-    p.add_argument("--bpm",type=float,default=108.)
+    p.add_argument("--bpm",type=int,default=108)
+    p.add_argument("--tempo-mode",choices=("fixed","follow"),default="fixed")
+    p.add_argument("--drums",choices=("auto","manual","off"),default="auto")
+    p.add_argument("--free-generated-timing",action="store_true",help="disable generated onset alignment for comparison")
+    p.add_argument("--debug-ui",action="store_true")
     p.add_argument("--bars",type=int,choices=(1,2,4),default=1)
     p.add_argument("--ensemble",choices=tuple(PRESETS),default="compact")
     p.add_argument("--programs",nargs="+",type=int,help="3–8 distinct GM programs, lead/bass/comp first")
@@ -144,7 +150,7 @@ def main():
     patches=read_bank(a.bank) if a.bank else {}
     import cv2
     import numpy as np
-    controller=Controller(a.bpm,a.tempo_assist)
+    controller=Controller(a.bpm,a.tempo_assist,a.tempo_mode=='follow')
     planner=Planner(a.bars)
     conductor=ConductorClock()
     fermata=FermataGesture()
@@ -159,6 +165,8 @@ def main():
     follower=IntentFollower()
     last_motion_state=None
     tracking_ok=False
+    last_drum=None
+    hit_flash={}
     fallback=Fallback(a.seed,a.programs)
     worker=ThreadPoolExecutor(max_workers=1)
     model=None
@@ -195,7 +203,7 @@ def main():
             from models import Anticipatory
             loading=worker.submit(Anticipatory,a.device,None,a.offline)
         with LiveAudio(a.soundfont,audio_programs,a.rate,a.block,quality=a.quality,patches=patches,sfizz_lib=a.sfizz_lib,max_sfz=a.max_sfz,recorder=recorder) as audio:
-            log.append({"camera":a.camera,"camera_name":camera_device.name if camera_device else None,"camera_backend":camera_device.backend if camera_device else None,"motion":a.motion,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
+            log.append({"camera":a.camera,"camera_name":camera_device.name if camera_device else None,"camera_backend":camera_device.backend if camera_device else None,"motion":a.motion,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"tempo_mode":a.tempo_mode,"drums":a.drums,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
             session=Session(controller,planner,director,expression,ending,audio,patches,log.append)
             while True:
                 hits=[]
@@ -204,6 +212,7 @@ def main():
                 ready=False
                 auto_melody=False
                 motion_sample=None
+                lm=None
                 if controller.state!=last_motion_state:
                     motion_reader.reset()
                     follower.reset()
@@ -336,6 +345,7 @@ def main():
                     future=None
                     pending_req=None
                 def hit(hand,strength):
+                    nonlocal last_drum
                     if controller.state in ("ENDING","RELEASING"):
                         return
                     old_bpm=controller.intent.bpm
@@ -344,7 +354,7 @@ def main():
                         controller.intent=replace(controller.intent,bpm=old_bpm)
                         controller.tempo_assist.reset()
                         return
-                    if result=="beat" and not a.fixed_phrase_tempo:
+                    if result=="beat" and controller.tempo_dynamic and not a.fixed_phrase_tempo:
                         warp=conductor.tap(now,planner.beat_grid(),controller.intent.bpm)
                         if warp is not None:
                             audio.retime(warp)
@@ -354,9 +364,16 @@ def main():
                         pitch=36 if result=="kick" else 38
                         vel=round(35+80*strength)
                         if hand=='right': conductor.reset()
-                        audio.drum(pitch,vel)
-                        planner.direct_hit(now,pitch,vel)
-                        log.append({"direct":result,"time":now,"velocity":vel})
+                        if a.drums=='off' or session.held:
+                            return
+                        target=next_slot((planner.previous,planner.current),now)
+                        if target is None: return
+                        duration=min(.10,9/controller.intent.bpm)
+                        audio.schedule(target,Event(0,duration,pitch,128,vel,True))
+                        planner.direct_hit(target,pitch,vel,duration=duration,quantized=True)
+                        last_drum=(now,result,target)
+                        hit_flash[hand]=now
+                        log.append({"direct":result,"time":now,"scheduled":target,"delay":target-now,"velocity":vel})
                     elif result=="melody" and a.direct_program is not None:
                         conductor.reset()
                         pitch=melody_pitch(melody_position,*melody_range)
@@ -387,7 +404,12 @@ def main():
                         if phrase.source=='fallback':
                             notes=add_colors(notes,a.programs,phrase.intent,phrase.seconds)
                             notes=orchestrate(notes,a.programs,phrase.intent,theme=theme,context=planner.history,seconds=phrase.seconds)
+                        if not a.free_generated_timing:
+                            notes=align_generated(notes,phrase)
                         played=plan_playing(notes,phrase.intent,patches)
+                        if a.drums=='auto':
+                            from playing import Played
+                            played=list(played)+[Played(n,None) for n in accompaniment(phrase,a.ensemble)]
                         if theme:
                             phrase=replace(phrase,recall=theme)
                         for item in played:
@@ -420,7 +442,7 @@ def main():
                     recorder.drain()
                     recorder.observe(now,v,controller.state)
                 lines=[f"movato / live engine2  {'FERMATA' if session.held else controller.state}  {len(controller.taps)}/4",
-                    f"BPM {v.bpm:.1f} {controller.tempo_assist.state(now,v.bpm)} | {v.profile} | energy {v.energy:.2f} | register {v.register:.2f}",
+                    f"BPM {v.bpm:d} {controller.tempo_assist.state(now,v.bpm)} | {v.profile} | energy {v.energy:.2f} | register {v.register:.2f}",
                     f"Input {controller.mode} / {'melody' if controller.mode=='melody' or (controller.mode=='auto' and auto_melody) else 'conducting' if controller.mode=='conduct' or (controller.mode=='auto' and controller.conducting) else 'drums'}",
                     f"Model {model_status} | AI {planner.model_phrases} | fallback {planner.fallback_phrases}",
                     f"Playing {planner.active_at(now).source if planner.active_at(now) else '-'} | flags {audio.flags} | late {audio.scheduler.late}",
@@ -433,15 +455,23 @@ def main():
                     f"Form {director.state} | bars {director.bars:.1f} | V hold/resume | E prepare X release",
                     "A arm | SPACE kick/count | S snare/left cue | C roles | R reset | Q quit" if a.keyboard else
                     "Raise hands; 4 right taps OR left downbeat | C roles | R reset | Q quit"]
-                cv2.rectangle(image,(0,0),(image.shape[1],330),(22,22,22),-1)
-                for i,line in enumerate(lines):
-                    cv2.putText(image,line,(8,20+25*i),cv2.FONT_HERSHEY_SIMPLEX,.45,(238,238,238),1,cv2.LINE_AA)
-                cv2.imshow("movato / integrated live",image)
+                if not a.keyboard:
+                    draw_targets(cv2,image,lm,controller.state,tuple(h for h,t in hit_flash.items() if now-t<.18))
+                display=panel(cv2,image,controller,planner,now,session.held,a.drums,last_drum,
+                    f"{'TRACKED' if tracking_ok else 'CHECK CAMERA / HANDS'} | {model_status}",a.debug_ui,lines)
+                cv2.imshow("movato / integrated live",display)
                 if camera_device: title(cv2,"movato / integrated live","movato / "+camera_device.label)
                 key=cv2.waitKey(1)&255
                 if key in (ord("q"),27):
                     log.append({"audio_flags":audio.flags,"callback_peak":audio.callback_peak,"audio_peak":audio.synth.peak,"clipped_blocks":audio.synth.clipped_blocks,"articulation_switches":audio.synth.switches,"deferred_switches":audio.synth.deferred_switches,"late_events":audio.scheduler.late})
                     break
+                if key==ord("z"): a.debug_ui=not a.debug_ui
+                if key==ord("t") and controller.state=="STANDBY":
+                    controller.tempo_dynamic=not controller.tempo_dynamic
+                    controller.tempo_assist.reset()
+                    conductor.reset()
+                if key==ord("y") and controller.state=="STANDBY":
+                    a.drums={"auto":"manual","manual":"off","off":"auto"}[a.drums]
                 if key==ord("k") and not a.keyboard and controller.state=="STANDBY":
                     calibration.begin(time.monotonic())
                     controller.reset()
@@ -457,6 +487,8 @@ def main():
                 if key==ord("r"):
                     direct_hold_until=hold_until=-1.
                     session.reset()
+                    last_drum=None
+                    hit_flash.clear()
                     conductor.reset()
                     fermata.reset()
                     right,left=Strike(),Strike()
@@ -495,8 +527,8 @@ def main():
                     controller.intent=replace(v,density=clamp(v.density+(.1 if key==ord('d') else -.1)))
                 if key in (ord('b'),ord('n')):
                     controller.intent=replace(v,flow=clamp(v.flow+(.1 if key==ord('b') else -.1)))
-                if key in (ord("+"),ord("="),ord("-")):
-                    controller.intent=replace(v,bpm=clamp(v.bpm+(4 if key!=ord("-") else -4),43.,210.))
+                if key in (ord("+"),ord("="),ord("-")) and (controller.state=="STANDBY" or controller.tempo_dynamic):
+                    controller.intent=replace(v,bpm=round(clamp(v.bpm+(4 if key!=ord("-") else -4),43.,210.)))
                     controller.tempo_assist.reset()
                     conductor.reset()
     finally:

@@ -37,7 +37,7 @@ class ControlTests(unittest.TestCase):
         self.assertFalse(c.tick(3.))
 
     def test_conducting_does_not_trigger_drums(self):
-        c=Controller(100)
+        c=Controller(100,tempo_dynamic=True)
         c.arm(1)
         c.cue(1.4,"left")
         c.tick(1.4)

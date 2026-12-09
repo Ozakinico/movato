@@ -11,7 +11,7 @@ def clamp(x,lo=0.,hi=1.):
 
 @dataclass(frozen=True)
 class Intent:
-    bpm: float=108.
+    bpm: int=108
     energy: float=.45
     register: float=.5
     swing: float=0.
@@ -31,9 +31,10 @@ class Controller:
     Role gate: sustained raised/outward left hand selects conducting temporarily.
     Otherwise strikes are direct drums. These mappings are research hypotheses.
     """
-    def __init__(self,bpm=108.,tempo_assist=.75):
+    def __init__(self,bpm=108.,tempo_assist=.75,tempo_dynamic=False):
+        self.tempo_dynamic=tempo_dynamic
         self.tempo_assist=TempoAssist(tempo_assist)
-        self.default_bpm=clamp(bpm,43.,210.)
+        self.default_bpm=round(clamp(bpm,43.,210.))
         self.reset()
 
     def reset(self):
@@ -127,8 +128,8 @@ class Controller:
             period=median(gaps)
             if sum(abs(g-period)<=.25*period for g in gaps)>=2 and max(abs(g-period) for g in gaps)<=.48*period:
                 v=self.intent
-                self.intent=replace(v,bpm=60/period)
-                self.deadline=now+period
+                self.intent=replace(v,bpm=round(clamp(60/period,43.,210.)))
+                self.deadline=now+60/self.intent.bpm
                 self.state="SCHEDULED"
                 return True
             self.taps=[now]
@@ -152,7 +153,8 @@ class Controller:
             return "melody"
         conduct=self.mode=="conduct" or (self.mode=="auto" and self.conducting)
         if conduct and hand=="right":
-            self.intent=replace(self.intent,bpm=self.tempo_assist.tap(now,self.intent.bpm))
+            if self.tempo_dynamic:
+                self.intent=replace(self.intent,bpm=round(self.tempo_assist.tap(now,self.intent.bpm)))
             return "beat"
         if hand=="right": self.tempo_assist.reset()
         return "kick" if hand=="right" else "snare"
