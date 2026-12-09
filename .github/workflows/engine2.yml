@@ -85,6 +85,9 @@ jobs:
       - run: python audition_neural.py --bars 4 --candidates 1 --conditioned --output auditions/neural-infill
         env:
           OMP_NUM_THREADS: '2'
+      - run: python audition_neural.py --bars 4 --candidates 1 --lead-first --output auditions/neural-learned-lead
+        env:
+          OMP_NUM_THREADS: '2'
       - run: python smoke_live.py
         env:
           OMP_NUM_THREADS: '2'

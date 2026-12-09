@@ -95,3 +95,18 @@ class NeuralScoreTests(unittest.TestCase):
         self.assertEqual(len(got),len(anchors))
         for a,b in zip(anchors,got):
             self.assertEqual(a.pitch,b.pitch);self.assertAlmostEqual(a.start,b.start);self.assertAlmostEqual(a.duration,b.duration)
+
+    def test_learned_lead_first_uses_actual_model_twice(self):
+        model=Fake()
+        raw,score,base,r=make_comparison(model,4,108,42,Meter(),Key(),MusicalIntent(),'chamber','steady',lead_first=True,candidates=1)
+        self.assertEqual(model.calls[0]['programs'],(40,))
+        self.assertEqual(model.calls[0]['profile'],'lead')
+        self.assertNotIn(40,model.calls[1]['programs'])
+        self.assertTrue(model.calls[1]['locked'])
+        self.assertTrue(r['lead_generation'])
+        self.assertTrue(all(n.pitch==67 for n in raw if n.locked))
+    def test_instrument_priors_are_soft(self):
+        from neural_score import role_priors
+        p=role_priors((40,42,48,73,60))
+        self.assertLess(p[42][1],p[40][1])
+        self.assertGreater(p[42][2],p[60][2])

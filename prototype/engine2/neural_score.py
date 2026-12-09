@@ -95,7 +95,19 @@ def to_score(notes,bars,bpm,meter,key,programs,*,grid=240):
         key_hint_only=True)
     return score,report
 
-def rank_block(notes,seconds,bpm,programs):
+def role_priors(programs):
+    from orchestration import RANGES
+    defaults=((55,88,.26),(30,55,.32),(45,77,.05))
+    result={}
+    for i,p in enumerate(programs):
+        lo,hi,bias=defaults[i] if i<3 else (52,88,-.10)
+        if p in RANGES:
+            a,b=RANGES[p];lo=max(a,lo);hi=min(b,hi)
+            if lo>hi:lo,hi=a,b
+        result[p]=(lo,hi,bias)
+    return result
+
+def rank_block(notes,seconds,bpm,programs,*,roles=True):
     # Compare completed *model* candidates. No synthetic notes are added.
     # Prefer usable pulse and coverage, avoid dense overlapping low notes.
     if not notes:return 100.,{}
@@ -111,8 +123,12 @@ def rank_block(notes,seconds,bpm,programs):
     # No mandatory chord sequence, scale filtering or density target.
     score=1.5*sum(grid)/count+.16*(8-len(occupied))+.18*max(0,2-len(used))
     score+=.12*max(0,rate-8)+.3*low_collision/max(1,count)
+    prior=role_priors(programs)
+    outside=sum(not prior[n.program][0]<=n.pitch<=prior[n.program][1] for n in notes if n.program in prior)
+    if roles:
+        score+=.24*(programs[0] not in used)+.28*(programs[1] not in used)+.7*outside/max(1,count)
     return score,dict(notes=count,programs=sorted(used),occupied_eighths=len(occupied),grid_error_beats=sum(grid)/count,
-        low_register_collisions=low_collision)
+        low_register_collisions=low_collision,notes_outside_preferred_range=outside,lead_present=programs[0] in used,bass_present=programs[1] in used)
 
 def generate_music(model,bars,bpm,meter,key,programs,intents,seed,*,candidates=2,anchors=(),block_bars=4,profile='balanced'):
     if not 1<=candidates<=4 or not 1<=block_bars<=8:raise ValueError('invalid generation window/candidates')
@@ -140,10 +156,10 @@ def generate_music(model,bars,bpm,meter,key,programs,intents,seed,*,candidates=2
             raw=model.generate(span,(seed+104729*start+7919*i)%2**32,locked=locked,programs=allowed,
                 profile=profile,bpm=bpm,tonal=(key.tonic,key.mode),history=history,history_seconds=hlen,
                 density=p.rhythm.density,flow=p.rhythm.flow,articulation=1-p.rhythm.flow,tension=p.tension,
-                max_events=min(512,55*nbar),top_p=.94)
+                max_events=min(512,55*nbar),top_p=.94,program_priors=role_priors(programs) if profile!='raw' else None)
             raw=tuple(x for x in raw if x.program in allowed and not x.locked)
             cleaned,edits=clean_raw(raw+locked,span,programs)
-            cost,metrics=rank_block(cleaned,span,bpm,programs)
+            cost,metrics=rank_block(cleaned,span,bpm,programs,roles=profile!='raw')
             # Infill must produce something other than the input anchors.
             if not raw:cost+=100
             choices.append((cost,cleaned,dict(metrics,**edits,cost=cost,model_notes=len(raw))))
@@ -152,4 +168,51 @@ def generate_music(model,bars,bpm,meter,key,programs,intents,seed,*,candidates=2
         if not diag['model_notes']:raise RuntimeError('model returned no generated material; no silent fallback')
         out.extend(replace(n,start=n.start+origin) for n in chosen)
         trace.append(dict(start_measure=start+1,bars=nbar,chosen=idx,candidates=[x[2] for x in choices],history_seconds=hlen,anchor_notes=len(locked)))
+    return tuple(out),trace
+
+def learned_anchors(model,bars,bpm,meter,key,program,intents,seed,*,candidates=2,block_bars=4):
+    """Generate the actual melody with the learned model, then freeze it for
+    multitrack infill. One instrument/one line is an explicit user mode.
+    Quantization and discarded overlapping candidates are reported."""
+    if not 1<=candidates<=4 or not 1<=block_bars<=8:raise ValueError('invalid window')
+    seconds_per_bar=meter.numerator*60/bpm
+    block_bars=min(block_bars,max(1,int(23/seconds_per_bar)))
+    factor=bpm*PPQ/60
+    out=[];trace=[]
+    for start in range(0,bars,block_bars):
+        count=min(block_bars,bars-start);span=count*seconds_per_bar;origin=start*seconds_per_bar
+        p=intents[start+count//2]
+        hlen=min(origin,8.,29.8-span);cut=origin-hlen
+        history=tuple(replace(n,start=max(cut,n.start)-cut,duration=min(n.end,origin)-max(cut,n.start))
+            for n in out if min(n.end,origin)>max(cut,n.start))
+        choices=[]
+        for trial in range(candidates):
+            raw=model.generate(span,(seed+start*65537+trial*313)%2**32,programs=(program,),profile='lead',
+                bpm=bpm,tonal=(key.tonic,key.mode),history=history,history_seconds=hlen,density=p.rhythm.density,
+                flow=p.rhythm.flow,articulation=1-p.rhythm.flow,max_events=min(160,32*count),
+                program_priors=role_priors((program,)))
+            # Quantize to score ticks, preserve pitches. Choose the longest
+            # note at a shared onset, and skip overlapping notes rather than
+            # invent new pitches or shorten the previous structural note.
+            total=count*meter.ticks;line=[];cursor=0
+            for n in sorted(raw,key=lambda x:(round(x.start*factor/240),-x.duration,x.pitch)):
+                if n.program!=program:continue
+                a=round(n.start*factor/240)*240
+                b=min(total,max(a+240,round(n.end*factor/240)*240))
+                if a<cursor or a>=total:continue
+                line.append(Event(a/factor,(b-a)/factor,n.pitch,program,n.velocity,True));cursor=b
+            coverage=sum(n.duration for n in line)/span
+            intervals=[abs(b.pitch-a.pitch) for a,b in zip(line,line[1:])]
+            span_pitch=max((n.pitch for n in line),default=0)-min((n.pitch for n in line),default=0)
+            loss=len(raw)-len(line)
+            occupied=len({min(count-1,int(n.start/seconds_per_bar)) for n in line})
+            cost=1.5*(1-min(1.,coverage))+.5*(count-occupied)+.12*loss/max(1,len(raw))
+            cost+=.5*sum(x>7 for x in intervals)/max(1,len(intervals))+.08*max(0,4-span_pitch)
+            if len(line)<2:cost+=10
+            choices.append((cost,tuple(line),dict(raw_notes=len(raw),retained=len(line),coverage=coverage,cost=cost)))
+        i=min(range(len(choices)),key=lambda i:choices[i][0])
+        _,line,_=choices[i]
+        if not line:raise RuntimeError('learned foreground is empty')
+        out.extend(replace(n,start=n.start+origin) for n in line)
+        trace.append(dict(start_measure=start+1,bars=count,chosen=i,candidates=[x[2] for x in choices]))
     return tuple(out),trace

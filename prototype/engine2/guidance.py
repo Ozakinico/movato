@@ -11,13 +11,14 @@ def profile_spec(profile):
     return {
         "raw": None,
         "calm": {"grid": "quarter", "grid_strength": .30, "duration": .55, "duration_strength": .25, "register": 64., "register_strength": .22, "polyphony": 3, "onsets": 3},
+        "lead": {"grid": "eighth", "grid_strength": .26, "duration": .46, "duration_strength": .12, "register": 67., "register_strength": .12, "polyphony": 1, "onsets": 1},
         "balanced": {"grid": "eighth", "grid_strength": .20, "duration": .32, "duration_strength": .12, "register": 66., "register_strength": .12, "polyphony": 4, "onsets": 4},
         "drive": {"grid": "sixteenth", "grid_strength": .48, "duration": .16, "duration_strength": .42, "register": 69., "register_strength": .18, "polyphony": 4, "onsets": 4},
     }[profile]
 
 
 class SamplingGuidance:
-    def __init__(self, profile, bpm, allowed_programs=None, pitch_mask=None, *, register=None, articulation=None, tension=None, origin=0., tonal=None, density=None, flow=None, harmony=(), harmony_programs=()):
+    def __init__(self, profile, bpm, allowed_programs=None, pitch_mask=None, *, register=None, articulation=None, tension=None, origin=0., tonal=None, density=None, flow=None, harmony=(), harmony_programs=(), program_priors=None):
         if not math.isfinite(bpm) or bpm<=0:
             raise ValueError("invalid guide tempo")
         self.spec=profile_spec(profile)
@@ -34,6 +35,10 @@ class SamplingGuidance:
         if len(self.harmony)>8 or any(len(chord)!=3 or any(type(p) is not int or not 0<=p<12 for p in chord) for chord in self.harmony):
             raise ValueError('invalid harmony horizon')
         self.harmony_programs=tuple(harmony_programs)
+        self.program_priors=dict(program_priors or {})
+        for program,(lo,hi,bias) in self.program_priors.items():
+            if type(program)!=int or not 0<=program<128 or not 0<=lo<=hi<=127 or not math.isfinite(bias) or abs(bias)>1:
+                raise ValueError('invalid instrument prior')
         if any(type(p) is not int or not 0<=p<128 for p in self.harmony_programs):
             raise ValueError('invalid harmony programs')
         for value in (register,articulation,tension,density,flow):
@@ -104,7 +109,13 @@ class SamplingGuidance:
                                 from composition import MAJOR,MINOR
                                 root,mode=self.tonal
                                 tonal_weight=.40*(MAJOR if mode=='major' else MINOR)[(pitch-root)%12]
-                            weights.append(math.log(max(1e-10,w))*self.spec["register_strength"]+tonal_weight)
+                            instrument=0.
+                            if program in self.program_priors:
+                                lo,hi,bias=self.program_priors[program]
+                                outside=max(0,lo-pitch,pitch-hi)
+                                # A weak range preference, never a hard pitch mask.
+                                instrument=bias-.065*outside
+                            weights.append(math.log(max(1e-10,w))*self.spec["register_strength"]+tonal_weight+instrument)
                         else:
                             weights.append(0.)
                 self.cache[key]=torch.tensor(weights,device=logits.device,dtype=logits.dtype)

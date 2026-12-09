@@ -13,7 +13,7 @@ from score_arrangement import arrange_score,section_levels
 from score_interlock import interlock
 from score_intent import test_trajectory,recorded_trajectory
 from ensembles import PRESETS,select_programs
-from neural_score import generate_music,to_score
+from neural_score import generate_music,to_score,learned_anchors
 from score_mix import plan_mix
 from score_export import save_score
 from midi_io import write_midi
@@ -35,15 +35,19 @@ def source_anchors(score,program):
     return tuple(Event(n.start*factor,(end-n.start)*factor,n.pitch,program,n.velocity,True)
         for n,end,_ in sounding(score.voices[0]))
 
-def make_comparison(model,bars,bpm,seed,meter,key,intent,ensemble,curve,*,candidates=2,conditioned=False,controls=None,profile='balanced',block_bars=4,programs=None):
+def make_comparison(model,bars,bpm,seed,meter,key,intent,ensemble,curve,*,candidates=2,conditioned=False,lead_first=False,controls=None,profile='balanced',block_bars=4,programs=None):
     programs=select_programs(ensemble,custom=programs)
     intents=recorded_trajectory(controls,bars,intent) if controls else test_trajectory(section_levels(bars,curve),intent)
     base,arranged,report=baseline(bars,bpm,seed,meter,key,intent,programs,ensemble,intents)
-    anchors=source_anchors(base,programs[0]) if conditioned else ()
+    if conditioned and lead_first:raise ValueError('choose one infill mode')
+    lead_trace=[]
+    if lead_first:
+        anchors,lead_trace=learned_anchors(model,bars,bpm,meter,key,programs[0],intents,seed,candidates=candidates,block_bars=block_bars)
+    else:anchors=source_anchors(base,programs[0]) if conditioned else ()
     raw,trace=generate_music(model,bars,bpm,meter,key,programs,intents,seed,candidates=candidates,anchors=anchors,
                              profile=profile,block_bars=block_bars)
     score,adaptation=to_score(raw,bars,bpm,meter,key,programs)
-    return raw,score,arranged,dict(seed=seed,mode='melody-conditioned infill' if conditioned else 'joint multi-instrument generation',
+    return raw,score,arranged,dict(seed=seed,mode='learned melody + infill' if lead_first else 'melody-conditioned infill' if conditioned else 'joint multi-instrument generation',lead_generation=lead_trace,
         requested_programs=programs,model_revision=getattr(model,'revision',None),blocks=trace,
         adaptation=adaptation,baseline=report,energy_levels=[p.energy for p in intents],raw_notes=[asdict(n) for n in raw])
 
@@ -60,7 +64,9 @@ def main():
     p.add_argument('--candidates',type=int,choices=range(1,5),default=2)
     p.add_argument('--block-bars',type=int,choices=range(1,9),default=4)
     p.add_argument('--profile',choices=('raw','balanced','calm','drive'),default='balanced')
-    p.add_argument('--conditioned',action='store_true')
+    group=p.add_mutually_exclusive_group()
+    group.add_argument('--conditioned',action='store_true')
+    group.add_argument('--lead-first',action='store_true')
     p.add_argument('--density',type=float,default=.52)
     p.add_argument('--flow',type=float,default=.72)
     p.add_argument('--tension',type=float,default=.48)
@@ -78,7 +84,7 @@ def main():
     from models import Anticipatory
     model=Anticipatory(a.device,offline=a.offline,cpu_threads=2)
     raw,score,base,report=make_comparison(model,a.bars,a.bpm,a.seed,Meter(a.meter),Key(a.key,a.mode),
-        MusicalIntent(RhythmIntent(a.density,a.flow,.25,.18),.32,a.tension,a.depth,a.drive),a.ensemble,a.curve,candidates=a.candidates,conditioned=a.conditioned,controls=a.controls,
+        MusicalIntent(RhythmIntent(a.density,a.flow,.25,.18),.32,a.tension,a.depth,a.drive),a.ensemble,a.curve,candidates=a.candidates,conditioned=a.conditioned,lead_first=a.lead_first,controls=a.controls,
         profile=a.profile,block_bars=a.block_bars,programs=a.programs)
     out=a.output;out.parent.mkdir(parents=True,exist_ok=True)
     raw_path=out.with_name(out.name+'-raw')
