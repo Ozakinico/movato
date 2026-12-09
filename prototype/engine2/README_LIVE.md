@@ -134,3 +134,5 @@ READY後は手を任意の高さで軽く4回上下。相対変位（肩幅の8.
 ## Coherent Composer（実機での音楽品質フィードバック後）
 標準は統一作曲器。1演奏の調性、和声、低音、伴奏、主旋律の履歴を一つのComposerが管理し、AI出力は主旋律のリズムと音程輪郭の提案として再構成する。AIの遅延・欠落時も同じ作曲器が継続する。自動ドラムは共通拍グリッドを維持。--legacy-composer は旧方式との比較。--seed で再現可能、未指定時は演奏ごとに新しいseedをログへ記録。音楽的品質・遅延は実機試聴対象。
 試聴: `python audition_coherent.py --bars 8 --seed 42 --soundfont ~/movato-sounds/generaluser.sf2 --output auditions/coherent-rule` と、同じ設定に `--ai --output auditions/coherent-ai` を加えたものを比較。WAV・MIDI・JSONを出力。オフラインAIではリアルタイム締切を課さない。ライブは発音予約を240–320ms先読みし、CPU推論のスレッド数を標準2へ制限（--ai-threads）。実測による最適化は別途。
+## Adaptive Composerの聴感評価（カメラ不要）
+`python audition_adaptive.py --bars 24 --curve expansive --seed 42 --ai --soundfont ~/movato-sounds/generaluser.sf2 --output auditions/adaptive-ai`。`--ai`なしで作曲器単体、`--baseline`で旧Coherent。`--curve intimate/rhythmic/suspended`で独立した入力軌跡を比較。`--open-ended`で試聴用の明示終結を無効化。ライブ標準はまだ変更しない。

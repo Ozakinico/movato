@@ -30,6 +30,9 @@ jobs:
       - run: python audition_form.py --bars 1 --output auditions/form-short
       - run: python audition_form.py --bars 16 --ensemble orchestral --output auditions/form-long
       - run: python audition_coherent.py --bars 8 --seed 42 --output auditions/coherent
+      - run: python audition_adaptive.py --bars 24 --curve expansive --seed 42 --output auditions/adaptive-expansive
+      - run: python audition_adaptive.py --bars 16 --curve intimate --seed 43 --ensemble cinematic --output auditions/adaptive-intimate
+      - run: python audition_adaptive.py --bars 16 --curve rhythmic --seed 42 --ensemble electronic --output auditions/adaptive-rhythmic
       - uses: actions/upload-artifact@v4
         with:
           name: form-${{ matrix.os }}
@@ -51,6 +54,9 @@ jobs:
       - run: python -m pip install -r requirements.txt
       - run: python -m unittest -v
       - run: python audition.py --seconds 3 --seed 42 --output auditions/smoke
+        env:
+          OMP_NUM_THREADS: '2'
+      - run: python audition_adaptive.py --bars 4 --ai --seed 42 --output auditions/adaptive-ai
         env:
           OMP_NUM_THREADS: '2'
       - run: python smoke_live.py
