@@ -17,7 +17,7 @@ def profile_spec(profile):
 
 
 class SamplingGuidance:
-    def __init__(self, profile, bpm, allowed_programs=None, pitch_mask=None, *, register=None, articulation=None, tension=None, origin=0., tonal=None, density=None, flow=None):
+    def __init__(self, profile, bpm, allowed_programs=None, pitch_mask=None, *, register=None, articulation=None, tension=None, origin=0., tonal=None, density=None, flow=None, harmony=(), harmony_programs=()):
         if not math.isfinite(bpm) or bpm<=0:
             raise ValueError("invalid guide tempo")
         self.spec=profile_spec(profile)
@@ -30,6 +30,12 @@ class SamplingGuidance:
         if tonal is not None and (len(tonal)!=2 or type(tonal[0]) is not int or not 0<=tonal[0]<=11 or tonal[1] not in ('major','minor')):
             raise ValueError('invalid tonal prior')
         self.tonal=tonal
+        self.harmony=tuple(tuple(chord) for chord in harmony)
+        if len(self.harmony)>8 or any(len(chord)!=3 or any(type(p) is not int or not 0<=p<12 for p in chord) for chord in self.harmony):
+            raise ValueError('invalid harmony horizon')
+        self.harmony_programs=tuple(harmony_programs)
+        if any(type(p) is not int or not 0<=p<128 for p in self.harmony_programs):
+            raise ValueError('invalid harmony programs')
         for value in (register,articulation,tension,density,flow):
             if value is not None and (not math.isfinite(value) or not 0<=value<=1):
                 raise ValueError('continuous controls must be 0–1')
@@ -103,6 +109,16 @@ class SamplingGuidance:
                             weights.append(0.)
                 self.cache[key]=torch.tensor(weights,device=logits.device,dtype=logits.dtype)
             logits[NOTE_OFFSET:NOTE_OFFSET+MAX_INSTR*MAX_PITCH]+=self.cache[key]
+            if self.spec and self.harmony and prefix:
+                elapsed=(prefix[0]+offset-TIME_OFFSET)/TIME_RESOLUTION-self.origin
+                slot_index=min(len(self.harmony)-1,max(0,int(elapsed*self.bpm/120)))
+                pcs=self.harmony[slot_index]
+                key=('harmony',pcs,str(logits.device),logits.dtype)
+                if key not in self.cache:
+                    self.cache[key]=torch.tensor([.30 if p%12 in pcs else 0. for p in range(MAX_PITCH)],device=logits.device,dtype=logits.dtype)
+                for program in self.harmony_programs:
+                    lo=NOTE_OFFSET+program*MAX_PITCH
+                    logits[lo:lo+MAX_PITCH]+=self.cache[key]
             # Tension is a soft preference for upper/lower interval friction, not a key guess.
             if self.spec and self.tension is not None and history and prefix:
                 onset=prefix[0]+offset

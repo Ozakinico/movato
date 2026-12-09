@@ -24,6 +24,8 @@ from camera_names import backend_name,ascii_name,title
 from transport import ConductorClock
 from colors import add_colors
 from recording import Recorder
+from calibration import Calibration,conduct_gate
+from harmony_plan import plan_harmony
 
 # Preserve and reuse ONLY the motion probe and fallback from movato, not melo.
 PHASE1=Path(__file__).resolve().parent.parent/"phase1"
@@ -78,7 +80,8 @@ def generate(model,req,seed,programs):
     raw=model.generate(req.seconds,seed,profile=req.intent.profile,bpm=req.intent.bpm,
         programs=programs,locked=req.theme,tonal=req.tonal,history=req.history,history_seconds=req.history_seconds,
         register=req.intent.register,articulation=req.intent.articulation,
-        tension=req.intent.tension,density=req.intent.density,flow=req.intent.flow,max_events=160)
+        tension=req.intent.tension,density=req.intent.density,flow=req.intent.flow,
+        harmony=req.harmony,harmony_programs=programs[1:3],max_events=160)
     # Internal motif anchors remain intact through shaping. They are not human locks.
     arranged=weave_theme(raw,req.theme,req.intent.profile,len(programs)) if req.theme else arrange(raw,(),req.intent.profile,max_programs=len(programs))
     arranged=orchestrate(arranged,programs,req.intent,theme=req.theme,context=req.history,seconds=req.seconds)
@@ -141,6 +144,7 @@ def main():
     controller=Controller(a.bpm)
     planner=Planner(a.bars)
     conductor=ConductorClock()
+    calibration=Calibration()
     director=Director(a.programs)
     ending=EndingGesture()
     motion_ms=(0.,0.)
@@ -230,7 +234,9 @@ def main():
                         melody_position=clamp(.5+(sx-finger_x)/(3*scale))
                         both_wrists=motion_sample.left is not None and motion_sample.right is not None
                         ready=both_wrists and lm[15].y<sy-.05*scale and lm[16].y<sy-.05*scale
-                        gate=motion_sample.left is not None and lm[15].y<sy-.2*scale and abs(lm[15].x-lm[11].x)>.55*scale
+                        gate=conduct_gate(motion_sample.left is not None,
+                            lm[15].y<sy-.2*scale and abs(lm[15].x-lm[11].x)>.55*scale,
+                            controller.conducting)
                         for hand,detector,i in (("right",right,16),("left",left,15)):
                             # Use the torso-relative downward axis with a fixed legacy
                             # sensitivity scale, independent of actual camera aspect.
@@ -263,7 +269,19 @@ def main():
                         follower.reset()
                     if not tracked and controller.state in ("PERFORMING","ENDING"):
                         gesture=ending.update(now,False,0.,0.,0.)
-                    if session.rearm_block and tracked and not ready:
+                    if calibration.active:
+                        result=calibration.update(now,motion_sample)
+                        hits=[];gesture=();ready=False
+                        right,left=Strike(),Strike()
+                        session.rearm_block=True
+                        if result is not None:
+                            success,gain=result
+                            if success:
+                                a.motion_sensitivity=gain
+                                motion_reader=ExpressionReader(gain)
+                            log.append({'calibration_success':success,'sensitivity':a.motion_sensitivity})
+                            print('Calibration', 'OK' if success else 'insufficient movement', a.motion_sensitivity)
+                    elif session.rearm_block and tracked and motion_sample.left is not None and motion_sample.right is not None and not ready:
                         session.rearm_block=False
                     if controller.state not in ("ENDING","RELEASING"):
                         controller.update(now,tracked,ready and not session.rearm_block,
@@ -360,7 +378,9 @@ def main():
                     if model is not None and future is None and time.monotonic()>=retry_at:
                         req=planner.request(controller.intent)
                         if req is not None:
-                            req=replace(req,theme=director.recall(req.intent,req.seconds),tonal=director.tonal())
+                            theme=director.recall(req.intent,req.seconds)
+                            key=director.tonal()
+                            req=replace(req,theme=theme,tonal=key,harmony=plan_harmony(key,req.history,theme,req.intent,req.seconds,a.programs))
                             planner.pending=req
                             pending_req=req
                             future=worker.submit(generate,model,req,(a.seed+req.sequence)%2**32,tuple(a.programs))
@@ -386,10 +406,11 @@ def main():
                     f"{image.shape[1]}x{image.shape[0]} | {'TRACKED' if tracking_ok else 'HOLD'}",
                     f"Motion {a.motion} | hands {hand_count}/2 | pose {motion_ms[0]:.0f}ms hand {motion_ms[1]:.0f}ms",
                     f"Density {v.density:.2f} | flow {v.flow:.2f} | tension {v.tension:.2f} | articulation {v.articulation:.2f}",
+                    f"Calibration: move comfortably (K) | sensitivity {a.motion_sensitivity:.2f}" if calibration.active else f"Sensitivity {a.motion_sensitivity:.2f} | K calibrate in standby",
                     f"Form {director.state} | bars {director.bars:.1f} | theme {director.theme is not None} | E prepare X release",
                     "A arm | SPACE kick/count | S snare/left cue | C roles | R reset | Q quit" if a.keyboard else
                     "Raise hands; 4 right taps OR left downbeat | C roles | R reset | Q quit"]
-                cv2.rectangle(image,(0,0),(image.shape[1],305),(22,22,22),-1)
+                cv2.rectangle(image,(0,0),(image.shape[1],330),(22,22,22),-1)
                 for i,line in enumerate(lines):
                     cv2.putText(image,line,(8,20+25*i),cv2.FONT_HERSHEY_SIMPLEX,.45,(238,238,238),1,cv2.LINE_AA)
                 cv2.imshow("movato / integrated live",image)
@@ -398,6 +419,10 @@ def main():
                 if key in (ord("q"),27):
                     log.append({"audio_flags":audio.flags,"callback_peak":audio.callback_peak,"audio_peak":audio.synth.peak,"clipped_blocks":audio.synth.clipped_blocks,"articulation_switches":audio.synth.switches,"deferred_switches":audio.synth.deferred_switches,"late_events":audio.scheduler.late})
                     break
+                if key==ord("k") and not a.keyboard and controller.state=="STANDBY":
+                    calibration.begin(time.monotonic())
+                    controller.reset()
+                    session.rearm_block=True
                 if key==ord("e"):
                     if controller.state=="ENDING": session.cancel(time.monotonic())
                     else: session.prepare(time.monotonic())

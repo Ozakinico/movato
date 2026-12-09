@@ -15,6 +15,7 @@ class Request:
     theme: tuple=()
     tonal: tuple|None=None
     target: float|None=None
+    harmony: tuple=()
 
 
 @dataclass(frozen=True)
