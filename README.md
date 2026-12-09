@@ -60,3 +60,6 @@
 
 ## Phrase-first melody 試作
 [設計・試聴](docs/MELODY_PHRASE.md) — 4–8小節全体の旋律探索と単旋律試聴。既存Adaptive/ライブは維持。
+
+## Score Foundation（新規楽譜基盤）
+[設計・試聴](docs/SCORE_FOUNDATION.md) — 音楽時間・音価・休符・タイ・拍節に基づく生成。既存ライブは変更しない。
