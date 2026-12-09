@@ -69,3 +69,6 @@
 
 ## Score v3
 `python audition_score_v3.py --bars 12 --seed 42 --output auditions/score-v3` — 動機・楽節候補・リズムの相互作用。--previousでv2と比較。
+
+## Neural Score
+[設計と比較試聴](docs/NEURAL_SCORE.md) — 学習済みモデル主導の複数声部生成、固定旋律補完、独立ミックス、ステム。

@@ -1,0 +1,89 @@
+"""Compare raw local model output, score-preserving adaptation and Score v3.
+The AI is the actual composer in neural mode. No external generation API.
+"""
+import argparse,json
+from pathlib import Path
+from dataclasses import replace,asdict
+from score_core import Meter,PPQ,sounding
+from tonal_score import Key
+from expectant_score import MusicalIntent
+from metrical_rhythm import RhythmIntent
+from score_character import compose_character
+from score_arrangement import arrange_score,section_levels
+from score_interlock import interlock
+from score_intent import test_trajectory,recorded_trajectory
+from ensembles import PRESETS,select_programs
+from neural_score import generate_music,to_score
+from score_mix import plan_mix
+from score_export import save_score
+from midi_io import write_midi
+from export_take import render
+from events import Event
+
+def baseline(bars,bpm,seed,meter,key,intent,programs,ensemble,intents):
+    score,report=compose_character(bars,bpm,seed,meter,intent,key,0,bar_intents=intents,candidates=3)
+    levels=tuple(p.energy for p in intents)
+    arranged,sections=arrange_score(score,report,seed,ensemble=ensemble,depth=intent.depth,drive=intent.drive,
+                                    levels=levels,full=True,stable_lead=True)
+    arranged=interlock(arranged,score,report,drive=intent.drive,depth=intent.depth,levels=levels)
+    return score,arranged,{**report,'sections':sections}
+
+def source_anchors(score,program):
+    factor=60/(score.tempo.points[0].bpm*PPQ)
+    # Complete written melody of the existing score. Keep duration and pitch
+    # exactly, no performance gate. Locked only for infilling the other tracks.
+    return tuple(Event(n.start*factor,(end-n.start)*factor,n.pitch,program,n.velocity,True)
+        for n,end,_ in sounding(score.voices[0]))
+
+def make_comparison(model,bars,bpm,seed,meter,key,intent,ensemble,curve,*,candidates=2,conditioned=False,controls=None,profile='balanced',block_bars=4,programs=None):
+    programs=select_programs(ensemble,custom=programs)
+    intents=recorded_trajectory(controls,bars,intent) if controls else test_trajectory(section_levels(bars,curve),intent)
+    base,arranged,report=baseline(bars,bpm,seed,meter,key,intent,programs,ensemble,intents)
+    anchors=source_anchors(base,programs[0]) if conditioned else ()
+    raw,trace=generate_music(model,bars,bpm,meter,key,programs,intents,seed,candidates=candidates,anchors=anchors,
+                             profile=profile,block_bars=block_bars)
+    score,adaptation=to_score(raw,bars,bpm,meter,key,programs)
+    return raw,score,arranged,dict(seed=seed,mode='melody-conditioned infill' if conditioned else 'joint multi-instrument generation',
+        requested_programs=programs,model_revision=getattr(model,'revision',None),blocks=trace,
+        adaptation=adaptation,baseline=report,raw_notes=[asdict(n) for n in raw])
+
+def main():
+    p=argparse.ArgumentParser()
+    p.add_argument('--bars',type=int,default=8)
+    p.add_argument('--bpm',type=int,default=108)
+    p.add_argument('--seed',type=int,default=42)
+    p.add_argument('--meter',type=int,choices=(2,3,4),default=4)
+    p.add_argument('--key',default='C');p.add_argument('--mode',choices=('major','minor'),default='major')
+    p.add_argument('--ensemble',choices=tuple(PRESETS),default='chamber')
+    p.add_argument('--programs',type=lambda s:tuple(int(x) for x in s.split(',')))
+    p.add_argument('--curve',choices=('steady','gentle','expansive','rhythmic'),default='expansive')
+    p.add_argument('--candidates',type=int,choices=range(1,5),default=2)
+    p.add_argument('--block-bars',type=int,choices=range(1,9),default=4)
+    p.add_argument('--profile',choices=('raw','balanced','calm','drive'),default='balanced')
+    p.add_argument('--conditioned',action='store_true')
+    p.add_argument('--controls',type=Path)
+    p.add_argument('--device',choices=('cpu','mps'),default='cpu')
+    p.add_argument('--offline',action='store_true')
+    p.add_argument('--soundfont',type=Path)
+    p.add_argument('--stems',action='store_true')
+    p.add_argument('--output',type=Path,default=Path('auditions/neural'))
+    a=p.parse_args()
+    if not 2<=a.bars<=64 or not 43<=a.bpm<=210:p.error('bars 2–64; BPM 43–210')
+    if a.stems and not a.soundfont:p.error('--stems needs --soundfont')
+    from models import Anticipatory
+    model=Anticipatory(a.device,offline=a.offline,cpu_threads=2)
+    raw,score,base,report=make_comparison(model,a.bars,a.bpm,a.seed,Meter(a.meter),Key(a.key,a.mode),
+        MusicalIntent(),a.ensemble,a.curve,candidates=a.candidates,conditioned=a.conditioned,controls=a.controls,
+        profile=a.profile,block_bars=a.block_bars,programs=a.programs)
+    out=a.output;out.parent.mkdir(parents=True,exist_ok=True)
+    raw_path=out.with_name(out.name+'-raw')
+    write_midi(raw_path.with_suffix('.mid'),raw,a.bpm)
+    if a.soundfont:report['raw_audio']=render(raw_path.with_suffix('.mid'),raw_path.with_suffix('.wav'),a.soundfont)
+    out.with_suffix('.json').write_text(json.dumps(report,indent=2),encoding='utf8')
+    for label,s in (('hybrid',score),('baseline',base)):
+        path=out.with_name(out.name+'-'+label)
+        save_score(path,s,a.soundfont,analysis=report['adaptation'] if label=='hybrid' else report['baseline'],
+                   mix=plan_mix(s),stems=a.stems and label=='hybrid')
+    print(json.dumps(report['adaptation']))
+    print('model notes:',sum(b['candidates'][b['chosen']]['model_notes'] for b in report['blocks']))
+if __name__=='__main__':main()

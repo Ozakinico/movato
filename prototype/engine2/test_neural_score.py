@@ -1,0 +1,71 @@
+import unittest,tempfile
+from pathlib import Path
+from dataclasses import replace
+import numpy as np,mido
+from events import Event
+from score_core import Meter,PPQ,sounding
+from tonal_score import Key
+from expectant_score import MusicalIntent
+from neural_score import to_score,clean_raw,generate_music
+from score_mix import plan_mix,balance_stems
+from score_export import write_score_midi
+from audition_neural import make_comparison
+
+class Fake:
+    def __init__(self):self.calls=[]
+    def generate(self,seconds,seed,**kw):
+        self.calls.append(kw)
+        out=[]
+        beat=60/kw['bpm']
+        for i in range(int(seconds/beat)):
+            for j,p in enumerate(kw['programs'][:3]):
+                out.append(Event(i*beat,.75*beat,67+j*3,p))
+        return out
+
+class NeuralScoreTests(unittest.TestCase):
+    def test_polyphony_and_pitch_preservation(self):
+        ns=(Event(0,.5,64,40),Event(0,.5,67,40),Event(.5,1.,69,40),Event(0,1.,48,42))
+        score,r=to_score(ns,2,120,Meter(),Key(),(40,42,48))
+        self.assertEqual(r['score_notes'],4);self.assertEqual(r['pitch_changes'],0)
+        self.assertEqual(sorted(n.pitch for v in score.voices for n,_,_ in sounding(v)),[48,64,67,69])
+        self.assertEqual(len(score.voices),3)
+    def test_offgrid_locked_rejected(self):
+        with self.assertRaises(ValueError):to_score((Event(.04,.5,60,40,locked=True),),2,120,Meter(),Key(),(40,42,48))
+    def test_exact_locked_anchor(self):
+        ns=(Event(0,1.,64,40,locked=True),Event(0,.5,48,42))
+        score,r=to_score(ns,2,120,Meter(),Key(),(40,42,48))
+        n,end,_=next(sounding(score.voices[0]))
+        self.assertTrue(n.locked);self.assertEqual(end,2*PPQ)
+    def test_clean_overlap(self):
+        ns=(Event(0,1,60,40),Event(.5,1,60,40))
+        clean,r=clean_raw(ns,2,(40,42,48))
+        self.assertEqual(clean[0].end,.5);self.assertEqual(r['trimmed'],1)
+    def test_actual_multi_program_requests_and_context(self):
+        model=Fake();p=MusicalIntent()
+        raw,trace=generate_music(model,8,120,Meter(),Key(),(40,42,48),(p,)*8,42)
+        self.assertEqual(len(trace),2)
+        self.assertEqual(model.calls[0]['programs'],(40,42,48))
+        self.assertTrue(model.calls[-1]['history'])
+        self.assertTrue(raw)
+    def test_conditioned_comparison(self):
+        model=Fake()
+        raw,score,base,r=make_comparison(model,4,108,42,Meter(),Key(),MusicalIntent(),'chamber','steady',conditioned=True,candidates=1)
+        self.assertTrue(model.calls[0]['locked'])
+        self.assertNotIn(40,model.calls[0]['programs'])
+        self.assertTrue(any(n.locked for n in raw))
+        self.assertEqual(len([v for v in base.voices if v.name.startswith('lead')]),1)
+        self.assertEqual(r['adaptation']['pitch_changes'],0)
+    def test_midi_channel_mix(self):
+        score,_=to_score((Event(0,1,64,40),Event(0,1,48,42)),2,120,Meter(),Key(),(40,42,48))
+        mix=plan_mix(score)
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'test.mid';write_score_midi(p,score,mix=mix)
+            for tr in mido.MidiFile(p).tracks[1:]:
+                self.assertEqual({m.control for m in tr if m.type=='control_change'},{7,10,91})
+        self.assertNotEqual(*[c.volume for c in mix.values()])
+    def test_measured_balance_no_clipping_and_silence(self):
+        x=np.ones((4410,2))*.3;y=x*.8;z=np.zeros_like(x)
+        out,r=balance_stems({'lead':x,'inner':y,'silent':z},{'lead':'lead','inner':'inner','silent':'color'})
+        self.assertLess(r['stem_gain']['inner'],1)
+        self.assertEqual(r['stem_gain']['silent'],1)
+        self.assertLessEqual(np.max(np.abs(out)),.89+1e-9)

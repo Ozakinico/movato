@@ -79,6 +79,12 @@ jobs:
       - run: python audition_score_v2.py --stage ensemble --bars 4 --ai --output auditions/score-v2-ai
         env:
           OMP_NUM_THREADS: '2'
+      - run: python audition_neural.py --bars 4 --candidates 1 --output auditions/neural-smoke
+        env:
+          OMP_NUM_THREADS: '2'
+      - run: python audition_neural.py --bars 4 --candidates 1 --conditioned --output auditions/neural-infill
+        env:
+          OMP_NUM_THREADS: '2'
       - run: python smoke_live.py
         env:
           OMP_NUM_THREADS: '2'

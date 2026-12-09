@@ -30,7 +30,7 @@ def merge_common(symbols):
         out[i]=replace(b,tie_in=True,intent='sustain')
     return tuple(out)
 
-def arrange_score(score,report,seed,*,ensemble='compact',depth=.55,drive=.45,levels=None,full=False):
+def arrange_score(score,report,seed,*,ensemble='compact',depth=.55,drive=.45,levels=None,full=False,stable_lead=False):
     if not 0<=depth<=1 or not 0<=drive<=1:raise ValueError('arrangement expression outside range')
     if len(score.voices)!=4:raise ValueError('expected tonal four-voice study')
     if any(s.locked for v in score.voices for s in v.symbols):
@@ -69,13 +69,16 @@ def arrange_score(score,report,seed,*,ensemble='compact',depth=.55,drive=.45,lev
         leads={}
         primary=programs[0]
         previous=primary
+        if stable_lead:
+            pitches=[s.pitch for s in melody.symbols if s.pitch is not None]
+            primary=next((p for p in (*programs,0) if all(RANGES.get(p,(0,127))[0]<=q<=RANGES.get(p,(0,127))[1] for q in pitches)),0)
         for i,row in enumerate(sections):
             a=(row['start_measure']-1)*m.ticks;b=row['end_measure']*m.ticks
             pitches=[s.pitch for s in melody.symbols if a<=s.start<b and s.pitch is not None]
             opts=[p for p in programs[3:] if pitches and all(RANGES.get(p,(48,96))[0]<=q<=RANGES.get(p,(48,96))[1] for q in pitches)
                   and p not in (9,46,11)]
             program=primary
-            if opts and i>0 and (row['energy']<.45 or i%2==1):program=rng.choice([p for p in opts if p!=previous] or opts)
+            if not stable_lead and opts and i>0 and (row['energy']<.45 or i%2==1):program=rng.choice([p for p in opts if p!=previous] or opts)
             if pitches and not all(RANGES.get(program,(48,96))[0]<=q<=RANGES.get(program,(48,96))[1] for q in pitches):
                 program=primary if all(RANGES.get(primary,(48,96))[0]<=q<=RANGES.get(primary,(48,96))[1] for q in pitches) else 0
             row['lead_program']=program;previous=program

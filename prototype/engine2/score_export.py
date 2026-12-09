@@ -11,7 +11,7 @@ import mido
 from score_core import PPQ,VALUES,sounding,sounding_end,FIFTHS_MAJOR,FIFTHS_MINOR
 from score_groove import performance,expression_cc
 
-def write_score_midi(path,score,*,click=False,expressive=True,groove=None):
+def write_score_midi(path,score,*,click=False,expressive=True,groove=None,mix=None):
     mid=mido.MidiFile(type=1,ticks_per_beat=PPQ)
     meta=mido.MidiTrack();mid.tracks.append(meta)
     meta.append(mido.MetaMessage('time_signature',numerator=score.meter.numerator,denominator=score.meter.denominator,time=0))
@@ -34,7 +34,8 @@ def write_score_midi(path,score,*,click=False,expressive=True,groove=None):
         tr=mido.MidiTrack();mid.tracks.append(tr)
         tr.append(mido.MetaMessage('track_name',name=v.name,time=0))
         tr.append(mido.Message('program_change',program=v.program,channel=ch,time=0))
-        events=[]
+        from score_mix import controls_for
+        events=[(t,1,c,value) for t,c,value in controls_for(v,mix)]
         for first,start,off,velocity in performance(v,score,groove,expressive):
             events.extend(((start,2,first.pitch,velocity),(off,0,first.pitch,0)))
         if expressive:
@@ -130,19 +131,24 @@ def score_json(score):
             s.update(measure=bar,beat=str(beat),metrical_weight=score.meter.weight(s['start']),note_type=VALUES[s['duration']][0],dots=VALUES[s['duration']][1])
     return d
 
-def save_score(base,score,soundfont=None,*,analysis=None,groove=None):
+def save_score(base,score,soundfont=None,*,analysis=None,groove=None,mix=None,stems=False):
     from export_take import render
     base=Path(base);base.parent.mkdir(parents=True,exist_ok=True)
     midi=base.with_suffix('.mid');click=base.with_suffix('.click.mid')
-    write_score_midi(midi,score,groove=groove);write_score_midi(click,score,click=True,groove=groove)
+    write_score_midi(midi,score,groove=groove,mix=mix);write_score_midi(click,score,click=True,groove=groove,mix=mix)
     write_musicxml(base.with_suffix('.musicxml'),score)
     data=score_json(score)
     if analysis is not None:data['analysis']=analysis
+    if mix is not None:data['mix']={name:asdict(c) for name,c in mix.items()}
     if groove is not None:
         data['performance']={'groove':asdict(groove),'voices':{v.name:[dict(notated_tick=n.start,performed_tick=t,end_tick=end,velocity=vel) for n,t,end,vel in performance(v,score,groove)] for v in score.voices}}
     path=base.with_suffix('.json');path.write_text(json.dumps(data,indent=2),encoding='utf8')
     if soundfont:
         data['audio']={'music':render(midi,base.with_suffix('.wav'),soundfont),
                        'click':render(click,base.with_suffix('.click.wav'),soundfont)}
+        if stems:
+            if mix is None:raise ValueError('stem balancing needs a mix plan')
+            from score_mix import render_stems
+            data['stem_balance']=render_stems(base,score,soundfont,mix,groove)
         path.write_text(json.dumps(data,indent=2),encoding='utf8')
     return data
