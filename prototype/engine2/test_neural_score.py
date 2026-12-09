@@ -69,3 +69,29 @@ class NeuralScoreTests(unittest.TestCase):
         self.assertLess(r['stem_gain']['inner'],1)
         self.assertEqual(r['stem_gain']['silent'],1)
         self.assertLessEqual(np.max(np.abs(out)),.89+1e-9)
+
+    def test_learned_durations_and_role_expression(self):
+        from score_export import save_score
+        from midi_io import read_midi
+        ns=(Event(0,1.,64,40,locked=True),Event(0,.5,48,42))
+        score,_=to_score(ns,2,120,Meter(),Key(),(40,42,48))
+        mix=plan_mix(score,(.2,.9))
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/'test.mid'
+            write_score_midi(path,score,mix=mix,expressive=False)
+            result=read_midi(path)
+            self.assertEqual(next(n.duration for n in result if n.program==40),1.)
+            tracks=mido.MidiFile(path).tracks[1:]
+            values=[[n.value for n in tr if n.type=='control_change' and n.control==11] for tr in tracks]
+            self.assertNotEqual(values[0],values[1])
+    def test_conditioned_windows_keep_all_anchors(self):
+        from audition_neural import source_anchors
+        from tonal_score import compose_score
+        from metrical_rhythm import RhythmIntent
+        score,_=compose_score(8,108,42,Meter(),RhythmIntent())
+        anchors=source_anchors(score,40);p=MusicalIntent()
+        raw,trace=generate_music(Fake(),8,108,Meter(),Key(),(40,42,48),(p,)*8,42,anchors=anchors,candidates=1,block_bars=2)
+        got=[n for n in raw if n.locked]
+        self.assertEqual(len(got),len(anchors))
+        for a,b in zip(anchors,got):
+            self.assertEqual(a.pitch,b.pitch);self.assertAlmostEqual(a.start,b.start);self.assertAlmostEqual(a.duration,b.duration)

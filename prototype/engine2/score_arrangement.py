@@ -30,7 +30,7 @@ def merge_common(symbols):
         out[i]=replace(b,tie_in=True,intent='sustain')
     return tuple(out)
 
-def arrange_score(score,report,seed,*,ensemble='compact',depth=.55,drive=.45,levels=None,full=False,stable_lead=False):
+def arrange_score(score,report,seed,*,ensemble='compact',depth=.55,drive=.45,levels=None,full=False,stable_lead=False,custom_programs=None):
     if not 0<=depth<=1 or not 0<=drive<=1:raise ValueError('arrangement expression outside range')
     if len(score.voices)!=4:raise ValueError('expected tonal four-voice study')
     if any(s.locked for v in score.voices for s in v.symbols):
@@ -44,7 +44,7 @@ def arrange_score(score,report,seed,*,ensemble='compact',depth=.55,drive=.45,lev
     fg=tuple(sounding(melody))
     phrases=[x['end_measure'] for x in report['phrases']]
     if not phrases or phrases[-1]!=score.bars:raise ValueError('incomplete phrase map')
-    programs=select_programs(ensemble) if full else (0,0,0)
+    programs=select_programs(ensemble,custom=custom_programs) if full else (0,0,0)
     startbar=0;sections=[]
     for i,endbar in enumerate(phrases):
         intensity=sum(levels[startbar:endbar])/(endbar-startbar)
@@ -71,7 +71,7 @@ def arrange_score(score,report,seed,*,ensemble='compact',depth=.55,drive=.45,lev
         previous=primary
         if stable_lead:
             pitches=[s.pitch for s in melody.symbols if s.pitch is not None]
-            primary=next((p for p in (*programs,0) if all(RANGES.get(p,(0,127))[0]<=q<=RANGES.get(p,(0,127))[1] for q in pitches)),0)
+            primary=next((p for p in (programs[0],*programs[3:],0) if all(RANGES.get(p,(0,127))[0]<=q<=RANGES.get(p,(0,127))[1] for q in pitches)),0)
         for i,row in enumerate(sections):
             a=(row['start_measure']-1)*m.ticks;b=row['end_measure']*m.ticks
             pitches=[s.pitch for s in melody.symbols if a<=s.start<b and s.pitch is not None]

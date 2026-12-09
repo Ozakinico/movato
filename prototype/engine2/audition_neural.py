@@ -24,7 +24,7 @@ def baseline(bars,bpm,seed,meter,key,intent,programs,ensemble,intents):
     score,report=compose_character(bars,bpm,seed,meter,intent,key,0,bar_intents=intents,candidates=3)
     levels=tuple(p.energy for p in intents)
     arranged,sections=arrange_score(score,report,seed,ensemble=ensemble,depth=intent.depth,drive=intent.drive,
-                                    levels=levels,full=True,stable_lead=True)
+                                    levels=levels,full=True,stable_lead=True,custom_programs=programs)
     arranged=interlock(arranged,score,report,drive=intent.drive,depth=intent.depth,levels=levels)
     return score,arranged,{**report,'sections':sections}
 
@@ -45,7 +45,7 @@ def make_comparison(model,bars,bpm,seed,meter,key,intent,ensemble,curve,*,candid
     score,adaptation=to_score(raw,bars,bpm,meter,key,programs)
     return raw,score,arranged,dict(seed=seed,mode='melody-conditioned infill' if conditioned else 'joint multi-instrument generation',
         requested_programs=programs,model_revision=getattr(model,'revision',None),blocks=trace,
-        adaptation=adaptation,baseline=report,raw_notes=[asdict(n) for n in raw])
+        adaptation=adaptation,baseline=report,energy_levels=[p.energy for p in intents],raw_notes=[asdict(n) for n in raw])
 
 def main():
     p=argparse.ArgumentParser()
@@ -61,6 +61,11 @@ def main():
     p.add_argument('--block-bars',type=int,choices=range(1,9),default=4)
     p.add_argument('--profile',choices=('raw','balanced','calm','drive'),default='balanced')
     p.add_argument('--conditioned',action='store_true')
+    p.add_argument('--density',type=float,default=.52)
+    p.add_argument('--flow',type=float,default=.72)
+    p.add_argument('--tension',type=float,default=.48)
+    p.add_argument('--depth',type=float,default=.66)
+    p.add_argument('--drive',type=float,default=.58)
     p.add_argument('--controls',type=Path)
     p.add_argument('--device',choices=('cpu','mps'),default='cpu')
     p.add_argument('--offline',action='store_true')
@@ -73,17 +78,20 @@ def main():
     from models import Anticipatory
     model=Anticipatory(a.device,offline=a.offline,cpu_threads=2)
     raw,score,base,report=make_comparison(model,a.bars,a.bpm,a.seed,Meter(a.meter),Key(a.key,a.mode),
-        MusicalIntent(),a.ensemble,a.curve,candidates=a.candidates,conditioned=a.conditioned,controls=a.controls,
+        MusicalIntent(RhythmIntent(a.density,a.flow,.25,.18),.32,a.tension,a.depth,a.drive),a.ensemble,a.curve,candidates=a.candidates,conditioned=a.conditioned,controls=a.controls,
         profile=a.profile,block_bars=a.block_bars,programs=a.programs)
     out=a.output;out.parent.mkdir(parents=True,exist_ok=True)
     raw_path=out.with_name(out.name+'-raw')
     write_midi(raw_path.with_suffix('.mid'),raw,a.bpm)
     if a.soundfont:report['raw_audio']=render(raw_path.with_suffix('.mid'),raw_path.with_suffix('.wav'),a.soundfont)
     out.with_suffix('.json').write_text(json.dumps(report,indent=2),encoding='utf8')
-    for label,s in (('hybrid',score),('baseline',base)):
+    # Exact written durations for learned notes: do not apply another gate.
+    # The unmixed quantized variant isolates the effect of the mix on identical notes.
+    for label,s in (('hybrid-unmixed',score),('hybrid',score),('baseline',base)):
         path=out.with_name(out.name+'-'+label)
-        save_score(path,s,a.soundfont,analysis=report['adaptation'] if label=='hybrid' else report['baseline'],
-                   mix=plan_mix(s),stems=a.stems and label=='hybrid')
+        save_score(path,s,a.soundfont,analysis=report['adaptation'] if label.startswith('hybrid') else report['baseline'],
+                   mix=None if label=='hybrid-unmixed' else plan_mix(s,report['energy_levels']),
+                   expressive=label=='baseline',stems=a.stems and label=='hybrid')
     print(json.dumps(report['adaptation']))
     print('model notes:',sum(b['candidates'][b['chosen']]['model_notes'] for b in report['blocks']))
 if __name__=='__main__':main()

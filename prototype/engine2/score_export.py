@@ -35,10 +35,10 @@ def write_score_midi(path,score,*,click=False,expressive=True,groove=None,mix=No
         tr.append(mido.MetaMessage('track_name',name=v.name,time=0))
         tr.append(mido.Message('program_change',program=v.program,channel=ch,time=0))
         from score_mix import controls_for
-        events=[(t,1,c,value) for t,c,value in controls_for(v,mix)]
+        events=[(t,1,c,value) for t,c,value in controls_for(v,mix,score)]
         for first,start,off,velocity in performance(v,score,groove,expressive):
             events.extend(((start,2,first.pitch,velocity),(off,0,first.pitch,0)))
-        if expressive:
+        if expressive and (mix is None or not mix[v.name].expression):
             events.extend((t,1,number,value) for t,number,value in expression_cc(score,v,groove))
         emit(tr,ch,events)
     if click:
@@ -131,13 +131,14 @@ def score_json(score):
             s.update(measure=bar,beat=str(beat),metrical_weight=score.meter.weight(s['start']),note_type=VALUES[s['duration']][0],dots=VALUES[s['duration']][1])
     return d
 
-def save_score(base,score,soundfont=None,*,analysis=None,groove=None,mix=None,stems=False):
+def save_score(base,score,soundfont=None,*,analysis=None,groove=None,mix=None,stems=False,expressive=True):
     from export_take import render
     base=Path(base);base.parent.mkdir(parents=True,exist_ok=True)
     midi=base.with_suffix('.mid');click=base.with_suffix('.click.mid')
-    write_score_midi(midi,score,groove=groove,mix=mix);write_score_midi(click,score,click=True,groove=groove,mix=mix)
+    write_score_midi(midi,score,groove=groove,mix=mix,expressive=expressive);write_score_midi(click,score,click=True,groove=groove,mix=mix,expressive=expressive)
     write_musicxml(base.with_suffix('.musicxml'),score)
     data=score_json(score)
+    data['expressive_gate']=expressive
     if analysis is not None:data['analysis']=analysis
     if mix is not None:data['mix']={name:asdict(c) for name,c in mix.items()}
     if groove is not None:
@@ -149,6 +150,6 @@ def save_score(base,score,soundfont=None,*,analysis=None,groove=None,mix=None,st
         if stems:
             if mix is None:raise ValueError('stem balancing needs a mix plan')
             from score_mix import render_stems
-            data['stem_balance']=render_stems(base,score,soundfont,mix,groove)
+            data['stem_balance']=render_stems(base,score,soundfont,mix,groove,expressive=expressive)
         path.write_text(json.dumps(data,indent=2),encoding='utf8')
     return data

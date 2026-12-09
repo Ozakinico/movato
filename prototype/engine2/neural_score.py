@@ -119,6 +119,8 @@ def generate_music(model,bars,bpm,meter,key,programs,intents,seed,*,candidates=2
     programs=tuple(programs)
     if not 3<=len(programs)<=8 or len(set(programs))!=len(programs):raise ValueError('choose 3–8 distinct programs')
     duration=meter.numerator*60/bpm;block_bars=min(block_bars,max(1,int(23/duration)))
+    if len(intents)!=bars:raise ValueError('one intent per measure')
+    tick_seconds=60/(bpm*PPQ)
     out=[];trace=[]
     for start in range(0,bars,block_bars):
         nbar=min(block_bars,bars-start);span=nbar*duration;origin=start*duration
@@ -128,7 +130,9 @@ def generate_music(model,bars,bpm,meter,key,programs,intents,seed,*,candidates=2
             for n in out if min(n.end,origin)>max(n.start,cut))
         # Conditioning is exact score material; not a statistical reduction.
         # Only the offline score-derived anchor path is supported in this trial.
-        locked=tuple(replace(n,start=n.start-origin) for n in anchors if origin<=n.start<origin+span)
+        first_tick=start*meter.ticks;last_tick=(start+nbar)*meter.ticks
+        locked=tuple(replace(n,start=(round(n.start/tick_seconds)-first_tick)*tick_seconds) for n in anchors
+            if first_tick<=round(n.start/tick_seconds)<last_tick)
         if any(n.end>span+1e-6 for n in locked):raise ValueError('anchor crosses model window; split source at bar boundary')
         allowed=tuple(x for x in programs if not anchors or x!=programs[0])
         choices=[]

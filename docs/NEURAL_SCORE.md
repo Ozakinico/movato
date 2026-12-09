@@ -12,3 +12,5 @@ D26: Score v3の試聴で曲らしさは向上したが楽器交替・音量バ�
 
 試聴: python audition_neural.py --bars 8 --seed 42 --ensemble chamber --soundfont ~/movato-sounds/generaluser.sf2 --stems --output auditions/neural
 --conditioned で主旋律固定の伴奏補完、--profile raw で弱い音楽的誘導を外す（選択楽器制限は保持）、--programs 40,42,48,73,60 で指定編成、--offline はキャッシュ済み重みのみ。比較する際は別出力名を使う。
+
+追加: `hybrid-unmixed` は同じ量子化譜をミックスなしで出力し、hybridとの差を切り分ける。モデルが生成した音価と固定素材の音価には再度gateを掛けない。役割別CC11を小節の表現強度から滑らかに作成。明示楽器リストは比較ベースラインにも渡す。ステムの役割/ファイル名を記録。

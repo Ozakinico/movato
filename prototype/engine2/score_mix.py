@@ -15,8 +15,9 @@ class ChannelMix:
     pan:int
     reverb:int
     role:str
+    expression:tuple=()
     def __post_init__(self):
-        if any(type(x)!=int or not 0<=x<=127 for x in (self.volume,self.pan,self.reverb)):raise ValueError('invalid MIDI mix')
+        if any(type(x)!=int or not 0<=x<=127 for x in (self.volume,self.pan,self.reverb,*self.expression)):raise ValueError('invalid MIDI mix')
 
 def role_for(voice):
     if voice.name=='melody' or voice.name.startswith('lead'):return 'lead'
@@ -25,7 +26,8 @@ def role_for(voice):
     if voice.name.startswith('counter'):return 'counter'
     return 'color'
 
-def plan_mix(score):
+def plan_mix(score,levels=()):
+    if levels and (len(levels)!=score.bars or any(not 0<=x<=1 for x in levels)):raise ValueError('one energy level per measure')
     role_defaults={'lead':(108,52,24),'bass':(91,67,16),'inner':(75,76,30),'counter':(82,87,24),'color':(67,92,34)}
     # Approximate patch sensitivity priors, not measured calibration.
     trims={40:0,41:1,42:1,43:2,46:5,48:-6,60:-8,61:-11,68:-4,73:2,81:-7,89:-7}
@@ -39,13 +41,23 @@ def plan_mix(score):
         vol=round(vol/max(1,counts[r])**.24)+trims.get(v.program,0)
         if r=='inner':pan=47 if i%2 else 79
         if r=='lead':pan=55
-        out[v.name]=ChannelMix(max(35,min(117,vol)),pan,rev,r)
+        base,span={'lead':(91,27),'bass':(90,13),'inner':(80,22),'counter':(83,24),'color':(77,25)}[r]
+        expression=tuple(round(base+span*x) for x in levels)
+        out[v.name]=ChannelMix(max(35,min(117,vol)),pan,rev,r,expression)
     return out
 
-def controls_for(voice,mix):
+def controls_for(voice,mix,score=None):
     if mix is None:return ()
     c=mix[voice.name]
-    return ((0,7,c.volume),(0,10,c.pan),(0,91,c.reverb))
+    controls=[(0,7,c.volume),(0,10,c.pan),(0,91,c.reverb)]
+    if score is not None and c.expression:
+        # Smooth changes between measure-level intentions, distinct by role.
+        from score_core import PPQ
+        for i,a in enumerate(c.expression):
+            b=c.expression[min(i+1,len(c.expression)-1)]
+            for j in range(score.meter.numerator):
+                controls.append((i*score.meter.ticks+j*PPQ,11,round(a+(b-a)*j/score.meter.numerator)))
+    return tuple(controls)
 
 def active_rms(data,rate=44100):
     # Measure only frames that contain meaningful audio, avoiding long rests
@@ -87,20 +99,22 @@ def write_wav(path,data,rate):
         w.setnchannels(2);w.setsampwidth(2);w.setframerate(rate)
         w.writeframes(np.rint(np.clip(data,-1.,32767/32768)*32768).astype('<i2').tobytes())
 
-def render_stems(base,score,soundfont,mix,groove=None):
+def render_stems(base,score,soundfont,mix,groove=None,*,expressive=True):
     from score_export import write_score_midi
     from export_take import render
     base=Path(base);folder=base.with_name(base.name+'-stems');folder.mkdir(parents=True,exist_ok=True)
-    data={};roles={};rate=None
+    data={};roles={};rate=None;manifest={}
     for i,v in enumerate(score.voices):
         solo=replace(score,voices=(v,))
         path=folder/f'{i+1:02d}-program{v.program}'
         midi=path.with_suffix('.mid');wav=path.with_suffix('.wav')
-        write_score_midi(midi,solo,groove=groove,mix=mix)
+        write_score_midi(midi,solo,groove=groove,mix=mix,expressive=expressive)
         render(midi,wav,soundfont)
         x,r=read_wav(wav)
         if rate is not None and rate!=r:raise ValueError('stem sample rate mismatch')
-        rate=r;data[v.name]=x;roles[v.name]=mix[v.name].role
+        rate=r;data[v.name]=x.astype(np.float32);roles[v.name]=mix[v.name].role
+        manifest[v.name]=dict(program=v.program,file=str(wav.name),role=roles[v.name])
     balanced,report=balance_stems(data,roles,rate)
     write_wav(base.with_name(base.name+'-balanced.wav'),balanced,rate)
+    report['stems']=manifest
     return report
