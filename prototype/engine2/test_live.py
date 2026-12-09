@@ -27,14 +27,14 @@ class ControlTests(unittest.TestCase):
         self.assertTrue(c.tick(1.4))
         self.assertEqual(c.intent.bpm,100)
 
-    def test_loss_cancels_scheduled(self):
+    def test_loss_does_not_cancel_committed_count(self):
         c=Controller()
         c.arm(1)
         for t in (1,1.5,2,2.5):
             c.hit(t,"right")
         c.update(2.8,False)
-        self.assertEqual(c.state,"STANDBY")
-        self.assertFalse(c.tick(3.))
+        self.assertEqual(c.state,"SCHEDULED")
+        self.assertTrue(c.tick(3.))
 
     def test_conducting_does_not_trigger_drums(self):
         c=Controller(100,tempo_dynamic=True)

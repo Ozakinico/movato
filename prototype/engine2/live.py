@@ -28,6 +28,7 @@ from calibration import Calibration,conduct_gate
 from harmony_plan import plan_harmony
 from rhythm import next_slot,align_generated,accompaniment
 from guide import draw_targets,panel
+from startup import CountStroke,ready_pose
 
 # Preserve and reuse ONLY the motion probe and fallback from movato, not melo.
 PHASE1=Path(__file__).resolve().parent.parent/"phase1"
@@ -179,6 +180,7 @@ def main():
     cap=pose=None
     camera_device=None
     right,left=Strike(),Strike()
+    count_stroke=CountStroke()
     hold_until=-1.
     direct_hold_until=-1.
     retry_at=0.
@@ -215,6 +217,8 @@ def main():
                 motion_sample=None
                 lm=None
                 if controller.state!=last_motion_state:
+                    if controller.state not in ('ARMED','COUNT_IN'):
+                        count_stroke.reset()
                     motion_reader.reset()
                     follower.reset()
                     conductor.reset()
@@ -249,7 +253,7 @@ def main():
                         auto_melody=pinch_gate.update(now,hands['right'].pinch if 'right' in hands else None) and a.direct_program is not None and motion_sample.right is not None
                         melody_position=clamp(.5+(sx-finger_x)/(3*scale))
                         both_wrists=motion_sample.left is not None and motion_sample.right is not None
-                        ready=both_wrists and lm[15].y<sy-.05*scale and lm[16].y<sy-.05*scale
+                        ready=ready_pose(motion_sample)
                         gate=conduct_gate(motion_sample.left is not None,
                             lm[15].y<sy-.2*scale and abs(lm[15].x-lm[11].x)>.55*scale,
                             controller.conducting)
@@ -258,8 +262,11 @@ def main():
                             # sensitivity scale, independent of actual camera aspect.
                             point=motion_sample.right if hand=='right' else motion_sample.left
                             strength=detector.update(now,point[1]*(4/3)*a.motion_sensitivity) if point is not None else detector.update(now,0,False)
-                            if strength is not None:
+                            if strength is not None and (controller.state=='PERFORMING' or (hand=='left' and a.left_cue and controller.state=='ARMED')):
                                 hits.append((hand,strength))
+                        if controller.state in ('ARMED','COUNT_IN'):
+                            if count_stroke.update(now,motion_sample.right):
+                                hits.append(('right',.8))
                         if hits:
                             hold_until=now+.23
                         if any(hand=='left' or not (controller.mode=='conduct' or (controller.mode=='auto' and controller.tempo_dynamic and controller.conducting)) for hand,_ in hits):
@@ -284,6 +291,7 @@ def main():
                             controller.intent=replace(v,articulation=.9*v.articulation+.1*(1-hands["right"].openness))
                         pose.draw(image,lm_result,hand_result)
                     else:
+                        count_stroke.update(now,None)
                         right.update(now,0,False)
                         left.update(now,0,False)
                         pinch_gate.reset()
@@ -297,6 +305,7 @@ def main():
                         result=calibration.update(now,motion_sample)
                         hits=[];gesture=();ready=False
                         right,left=Strike(),Strike()
+                        count_stroke.reset()
                         session.rearm_block=True
                         if result is not None:
                             success,gain=result
@@ -352,7 +361,9 @@ def main():
                     old_bpm=controller.intent.bpm
                     old_count=len(controller.taps)
                     result=controller.hit(now,hand,melody_gate=auto_melody)
-                    if len(controller.taps)>old_count: hit_flash[hand]=now
+                    if len(controller.taps)>old_count:
+                        hit_flash[hand]=now
+                        log.append({'count':len(controller.taps),'time':now,'bpm':controller.intent.bpm})
                     if result=='beat' and session.held:
                         controller.intent=replace(controller.intent,bpm=old_bpm)
                         controller.tempo_assist.reset()
@@ -392,8 +403,8 @@ def main():
                 if not gesture and controller.state not in ("ENDING","RELEASING"):
                     for hand,strength in hits:
                         hit(hand,strength)
-                # Schedule the first phrase as soon as cue becomes committed, but never
-                # before its deadline. Tracking loss before the cue cancels the queue.
+                # Schedule once the fourth tap commits the cue. A subsequent brief
+                # tracking dropout does not cancel the explicit start.
                 if controller.state in ("SCHEDULED","PERFORMING"):
                     if planner.boundary is None:
                         planner.begin(controller.deadline)
@@ -461,7 +472,7 @@ def main():
                 input_role=('melody' if controller.mode=='melody' or (controller.mode=='auto' and auto_melody) else
                     'conduct' if controller.mode=='conduct' or (controller.mode=='auto' and controller.tempo_dynamic and controller.conducting) else 'drums')
                 if not a.keyboard:
-                    draw_targets(cv2,image,lm,controller.state,tuple(h for h,t in hit_flash.items() if now-t<.18),input_role,a.drums)
+                    draw_targets(cv2,image,lm,controller.state,tuple(h for h,t in hit_flash.items() if now-t<.18),input_role,a.drums,count_stroke.raised)
                 display=panel(cv2,image,controller,planner,now,session.held,a.drums,last_drum,
                     f"{'TRACKED' if tracking_ok else 'CHECK CAMERA / HANDS'} | {model_status}",a.debug_ui,lines,input_role,session.rearm_block)
                 cv2.imshow("movato / integrated live",display)
@@ -499,6 +510,7 @@ def main():
                     conductor.reset()
                     fermata.reset()
                     right,left=Strike(),Strike()
+                    count_stroke.reset()
                     pinch_gate.reset()
                     motion_reader.reset()
                     follower.reset()
@@ -508,14 +520,15 @@ def main():
                     controller.set_mode("auto" if controller.mode=="melody" else "melody")
                 if a.keyboard and key in (ord("["),ord("]")):
                     melody_position=clamp(melody_position+(1 if key==ord("]") else -1)/max(1,melody_range[1]-melody_range[0]))
+                if key==ord('a') and controller.state=='STANDBY':
+                    session.rearm_block=False
+                    controller.arm(time.monotonic())
+                if key==32 and (a.keyboard or controller.state in ('ARMED','COUNT_IN')):
+                    now=time.monotonic()
+                    hit('right',.8)
                 if a.keyboard:
                     now=time.monotonic()
                     controller.tick(now)
-                    if key==ord("a"):
-                        session.rearm_block=False
-                        controller.arm(now)
-                    if key==32:
-                        hit("right",.8)
                     if key==ord("s"):
                         hit("left",.8)
                     if key in (ord("1"),ord("2"),ord("3")):

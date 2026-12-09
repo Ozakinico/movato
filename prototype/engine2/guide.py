@@ -1,33 +1,43 @@
 """Camera overlay and dedicated status panel; coordinates are guidance, not hit gates."""
 from rhythm import beat_indicator
 
-def draw_targets(cv,image,lm,state,hits=(),role='drums',drums='auto'):
-    if not lm or len(lm)<17: return
+from startup import body_geometry,guide_radius,READY_X,READY_Y,UP,DOWN,in_ready
+
+def draw_targets(cv,image,lm,state,hits=(),role='drums',drums='auto',count_raised=False):
     import math
-    if any(lm[i].visibility<.65 or not math.isfinite(lm[i].x) or not math.isfinite(lm[i].y) for i in (11,12)):return
     h,w=image.shape[:2]
-    xy=lambda i:(int((1-lm[i].x)*w),int(lm[i].y*h))
-    r,l=xy(12),xy(11)
-    scale=max(24,abs(r[0]-l[0]))
-    radius=max(18,min(52,int(scale*.23)))
-    armed=state in ('STANDBY','ARMED','COUNT_IN','SCHEDULED')
-    if state in ('ENDING','RELEASING'):return
-    for hand,shoulder,other,index in (('right',r,l,16),('left',l,r,15)):
-        direction=1 if shoulder[0]>=other[0] else -1
-        x=max(radius+3,min(w-radius-3,int(shoulder[0]+direction*.16*scale)))
-        y=max(radius+24,min(h-radius-3,int(shoulder[1]+(-.42 if armed else .48)*scale)))
+    geometry=body_geometry(lm,w,h)
+    if geometry is None or state in ('ENDING','RELEASING'):return
+    scale,project,signs=geometry
+    radius=guide_radius(scale,w,h)
+    starting=state in ('STANDBY','ARMED','COUNT_IN','SCHEDULED')
+    for hand,index in (('right',16),('left',15)):
+        sign=signs[hand]
+        x,y=project(sign*READY_X,READY_Y if starting else .48)
         visible=lm[index].visibility>=.65 and math.isfinite(lm[index].x) and math.isfinite(lm[index].y)
-        wrist=xy(index) if visible else None
-        inside=visible and ((wrist[0]-x)**2+(wrist[1]-y)**2)<=radius**2
+        wrist=(round((1-lm[index].x)*w),round(lm[index].y*h)) if visible else None
+        inside=visible and math.dist(wrist,(x,y))<=radius
         color=(95,220,120) if inside or hand in hits else (160,215,250) if hand=='right' else (245,175,120)
         cv.circle(image,(x,y),radius,color,2,cv.LINE_AA)
-        label=('READY' if state=='STANDBY' else 'COUNT' if hand=='right' else 'HOLD') if armed else (
-            'MELODY' if hand=='right' and role=='melody' else 'BEAT' if hand=='right' and role=='conduct' else
-            'DRUM OFF' if drums=='off' else 'KICK' if hand=='right' else 'SNARE')
+        if starting:
+            label='READY' if state=='STANDBY' else 'UP / DOWN' if hand=='right' else 'RELAX'
+        else:
+            label=('MELODY' if hand=='right' and role=='melody' else 'BEAT' if hand=='right' and role=='conduct' else
+                   'DRUM OFF' if drums=='off' else 'KICK' if hand=='right' else 'SNARE')
         cv.putText(image,label,(max(3,x-radius),max(14,y-radius-8)),cv.FONT_HERSHEY_SIMPLEX,.52,color,2,cv.LINE_AA)
-        if (armed and state!='STANDBY' and hand=='right') or not armed:
-            end=(x,min(h-5,y+int(.34*scale)))
-            cv.arrowedLine(image,(x,y),end,color,2,cv.LINE_AA,tipLength=.3)
+        if starting and hand=='right' and state in ('ARMED','COUNT_IN'):
+            # The two horizontal marks match the actual crossing thresholds.
+            for height,label in ((UP,'LIFT'),(DOWN,'TAP')):
+                p1=project(sign*READY_X-.30,height)
+                p2=project(sign*READY_X+.30,height)
+                cv.line(image,p1,p2,color,2,cv.LINE_AA)
+                cv.putText(image,label,(max(3,p2[0]-42),max(14,p2[1]+15)),cv.FONT_HERSHEY_SIMPLEX,.40,color,1,cv.LINE_AA)
+            a=project(sign*READY_X,UP)
+            b=project(sign*READY_X,DOWN)
+            if not count_raised:a,b=b,a
+            cv.arrowedLine(image,a,b,color,2,cv.LINE_AA,tipLength=.35)
+        elif not starting:
+            cv.arrowedLine(image,(x,y),project(sign*READY_X,.82),color,2,cv.LINE_AA,tipLength=.3)
 
 def panel(cv,image,controller,planner,now,held,drums,last_hit,status,debug=False,details=(),role='drums',rearm=False):
     import numpy as np
@@ -55,8 +65,8 @@ def panel(cv,image,controller,planner,now,held,drums,last_hit,status,debug=False
         cv.circle(ui,(x,31),10,accent if active else (70,75,85),-1 if active else 2,cv.LINE_AA)
     message={
         'STANDBY':'Raise both hands into the ready circles.',
-        'ARMED':'Tap downward 4 times with your right hand. Keep the left ready.',
-        'COUNT_IN':f'Count in: {len(controller.taps)}/4. Keep tapping at a comfortable pace.',
+        'ARMED':'Move right hand between LIFT and TAP lines. Left hand can relax.',
+        'COUNT_IN':f'Count in: {len(controller.taps)}/4. Lift and lower gently; no exact rhythm needed.',
         'SCHEDULED':'Tempo set. Music starts on the next beat.',
         'PERFORMING':'Right = kick  /  Left = snare. Follow the beat lights.',
         'ENDING':'Close both hands to finish. Open outward to cancel.',
@@ -76,6 +86,8 @@ def panel(cv,image,controller,planner,now,held,drums,last_hit,status,debug=False
     if last_hit and now-last_hit[0]<1.1:
         _,kind,target=last_hit
         text(f"{kind.upper()}  |  {'queued' if target>now else 'scheduled time passed'}  |  beat synced",15,111,.47,accent)
+    elif state in ('STANDBY','ARMED','COUNT_IN'):
+        text('A ready / Space tap also available. R reset.',15,111,.45,muted)
     else:
         text(status[:110],15,111,.45,muted)
     text('T tempo mode (standby)   Y drums (standby)   C role   K calibrate',15,140,.42,muted)

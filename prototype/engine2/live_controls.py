@@ -68,10 +68,13 @@ class Controller:
         if self.state in ("ENDING","RELEASING"):
             return
         if not tracked:
-            if self.state!="PERFORMING":
-                self.reset()
-            elif self.lost_since is None:
+            if self.lost_since is None:
                 self.lost_since=now
+            if self.state=="STANDBY":
+                self.ready_since=None
+            elif self.state in ("ARMED","COUNT_IN") and now-self.lost_since>=1.0:
+                self.reset()
+                return
             self.conducting=False
             self.conduct_since=None
             self.last_motion=None
@@ -84,12 +87,14 @@ class Controller:
                 self.ready_since=None
             elif self.ready_since is None:
                 self.ready_since=now
-            elif now-self.ready_since>=.45:
+            elif now-self.ready_since>=.25:
                 self.arm(now)
-        elif self.state=="ARMED" and now-self.armed_at>4.:
+        elif self.state=="ARMED" and now-self.armed_at>20.:
             self.reset()
-        elif self.state=="COUNT_IN" and now-self.taps[-1]>1.5:
-            self.reset()
+        elif self.state=="COUNT_IN" and now-self.taps[-1]>2.5:
+            self.taps.clear()
+            self.state="ARMED"
+            self.armed_at=now
         if self.state=="PERFORMING":
             if gate:
                 if self.conduct_since is None:
@@ -118,22 +123,20 @@ class Controller:
             return True
         if hand!="right":
             return False
-        if self.taps and now-self.taps[-1]<.12:
+        if self.taps and now-self.taps[-1]<.286:
             return False
-        if self.taps and not .286<=now-self.taps[-1]<=1.395:
+        if self.taps and now-self.taps[-1]>2.5:
             self.taps.clear()
         self.taps.append(now)
         self.state="COUNT_IN"
         if len(self.taps)==4:
             gaps=[b-a for a,b in zip(self.taps,self.taps[1:])]
             period=median(gaps)
-            if sum(abs(g-period)<=.25*period for g in gaps)>=2 and max(abs(g-period) for g in gaps)<=.48*period:
-                v=self.intent
-                self.intent=replace(v,bpm=round(clamp(60/period,43.,210.)))
-                self.deadline=now+60/self.intent.bpm
-                self.state="SCHEDULED"
-                return True
-            self.taps=[now]
+            # Median absorbs an uneven tap; a beginner need not pass a rhythm exam.
+            self.intent=replace(self.intent,bpm=round(clamp(60/period,43.,210.)))
+            self.deadline=now+60/self.intent.bpm
+            self.state="SCHEDULED"
+            return True
         return False
 
     def tick(self,now):
