@@ -8,7 +8,7 @@ from dataclasses import asdict
 import json
 import xml.etree.ElementTree as ET
 import mido
-from score_core import PPQ,VALUES,sounding,gate
+from score_core import PPQ,VALUES,sounding,sounding_end
 
 FIFTHS_MAJOR={'C':0,'G':1,'D':2,'A':3,'E':4,'B':5,'F#':6,'C#':7,'F':-1,'Bb':-2,'Eb':-3,'Ab':-4,'Db':-5,'Gb':-6,'Cb':-7}
 FIFTHS_MINOR={'A':0,'E':1,'B':2,'F#':3,'C#':4,'G#':5,'D#':6,'A#':7,'D':-1,'G':-2,'C':-3,'F':-4,'Bb':-5,'Eb':-6,'Ab':-7}
@@ -38,7 +38,7 @@ def write_score_midi(path,score,*,click=False,expressive=True):
         tr.append(mido.Message('program_change',program=v.program,channel=ch,time=0))
         events=[]
         for first,end,last in sounding(v):
-            off=end if not expressive else last.start+round(last.duration*gate(last.articulation))
+            off=sounding_end(last,expressive)
             events.extend(((first.start,1,first.pitch,first.velocity),(max(first.start+1,off),0,first.pitch,0)))
         emit(tr,ch,events)
     if click:

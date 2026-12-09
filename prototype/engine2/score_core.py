@@ -118,6 +118,9 @@ class Score:
 def gate(articulation):
     return {'legato':.98,'tenuto':.96,'normal':.90,'staccato':.48,'accent':.88}[articulation]
 
+def sounding_end(last,expressive=True):
+    return last.end if not expressive else last.start+round(last.duration*gate(last.articulation))
+
 def sounding(voice):
     """Yield (first symbol, end tick, last symbol); tied notes are one attack."""
     first=None
@@ -132,10 +135,7 @@ def render_voice(score,voice,*,expressive=True):
     notes=[]
     for first,end,last in sounding(voice):
         start=score.tempo.seconds(first.start)
-        last_start=score.tempo.seconds(last.start)
-        stop=score.tempo.seconds(end)
-        if expressive:
-            stop=score.tempo.seconds(last.start+round(last.duration*gate(last.articulation)))
+        stop=score.tempo.seconds(sounding_end(last,expressive))
         notes.append(Event(start,stop-start,first.pitch,voice.program,first.velocity,first.locked))
     return tuple(notes)
 

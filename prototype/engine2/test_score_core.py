@@ -20,7 +20,7 @@ class ScoreTests(unittest.TestCase):
         v=Voice('lead',0,(Symbol(0,PPQ,60,articulation='staccato'),Symbol(PPQ,3*PPQ,None)))
         s=Score(Meter(),TempoMap((Tempo(0,120),)),1,(v,))
         self.assertEqual(v.symbols[0].duration,PPQ)
-        self.assertAlmostEqual(render_voice(s,v)[0].duration,.24)
+        self.assertAlmostEqual(render_voice(s,v)[0].duration,.24,delta=60/(120*PPQ))
         self.assertAlmostEqual(render_voice(s,v,expressive=False)[0].duration,.5)
     def test_explicit_tie(self):
         m=Meter();ns=rest_span(0,3*PPQ,m)+tied_note(3*PPQ,2*PPQ,64,m)+rest_span(5*PPQ,3*PPQ,m)
@@ -65,3 +65,18 @@ class ScoreTests(unittest.TestCase):
         a=rhythm_score(8,108,42,Meter(),p);b=rhythm_score(8,150,42,Meter(),p)
         self.assertEqual(a.voices,b.voices)
         self.assertNotEqual(a.voices,rhythm_score(8,108,43,Meter(),p).voices)
+
+    def test_variable_tempo_midi_and_render_consistency(self):
+        from midi_io import read_midi
+        m=Meter()
+        v=Voice('lead',0,(Symbol(0,2*PPQ,60,articulation='tenuto'),Symbol(2*PPQ,2*PPQ,None)))
+        s=Score(m,TempoMap((Tempo(0,120),Tempo(PPQ,60))),1,(v,),key='D')
+        with tempfile.TemporaryDirectory() as d:
+            path=Path(d)/'tempo.mid';write_score_midi(path,s)
+            out=read_midi(path)
+            self.assertEqual(len(out),1)
+            self.assertAlmostEqual(out[0].duration,render_voice(s,v)[0].duration,places=6)
+            tick=0
+            for msg in mido.MidiFile(path).tracks[0]:
+                tick+=msg.time
+                if msg.type=='key_signature':self.assertEqual(tick,0)

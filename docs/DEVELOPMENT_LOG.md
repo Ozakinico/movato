@@ -147,3 +147,5 @@ Phrase-first初期Linux検証（AIなし、seed42、12小節）: 旧主旋律の
 D20: score_core, metrical_rhythm, score_export, audition_score と9件の構造テスト。整数tick、拍節、明示休符・タイ、演奏gate分離、MIDI tempo/meter、MusicXML、診断クリック、既存互換維持。実機聴感未評価。
 
 D21: tonal_score.py、楽節単位和声候補と旋律の合同評価、弱拍非和声音の順次解決、半終止/V–I、低音＋内声2、同一旋律ソロ/和声比較。明示シンコペーションタイ、テンポ変更をまたぐ発音gate、MIDI key signature位置修正、7件のテスト。
+
+D21検証修正: 230テスト中1件失敗（0.104msのtick丸め差）を検出。MIDI/秒イベントのnote-off計算を共通化し、1tick以内の許容差へ修正。可変テンポと調号位置のテストを追加。
