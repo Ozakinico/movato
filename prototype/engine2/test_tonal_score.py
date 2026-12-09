@@ -55,3 +55,17 @@ class TonalScoreTests(unittest.TestCase):
         s=slot_symbols(480,Slot(480,1440,intent='syncopation'),64,Meter(),76,'normal','chord_tone')
         self.assertEqual(len(s),2)
         self.assertTrue(s[0].tie_out and s[1].tie_in)
+
+    def test_all_key_spellings_export(self):
+        from score_export import write_musicxml
+        import xml.etree.ElementTree as ET
+        from audition_score import rhythm_score
+        with tempfile.TemporaryDirectory() as d:
+            for name in KEYS:
+                for mode in ('major','minor'):
+                    k=Key(name,mode)
+                    s=replace(rhythm_score(2,108,42,Meter(),RhythmIntent()),key=k.name,mode=k.mode)
+                    p=Path(d)/'key.mid';x=Path(d)/'key.musicxml'
+                    write_score_midi(p,s);write_musicxml(x,s)
+                    actual=ET.parse(x).findtext('.//key/fifths')
+                    self.assertEqual(int(actual),(FIFTHS_MAJOR if mode=='major' else FIFTHS_MINOR)[k.name])

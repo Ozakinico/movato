@@ -11,6 +11,17 @@ import math
 from events import Event
 
 PPQ=960
+FIFTHS_MAJOR={'C':0,'G':1,'D':2,'A':3,'E':4,'B':5,'F#':6,'C#':7,'F':-1,'Bb':-2,'Eb':-3,'Ab':-4,'Db':-5,'Gb':-6,'Cb':-7}
+FIFTHS_MINOR={'A':0,'E':1,'B':2,'F#':3,'C#':4,'G#':5,'D#':6,'A#':7,'D':-1,'G':-2,'C':-3,'F':-4,'Bb':-5,'Eb':-6,'Ab':-7}
+
+def canonical_key(name,mode):
+    if mode not in ('major','minor'):raise ValueError('unsupported mode')
+    keys=FIFTHS_MAJOR if mode=='major' else FIFTHS_MINOR
+    if name in keys:return name
+    aliases={'major':{'D#':'Eb','G#':'Ab','A#':'Bb'},'minor':{'Db':'C#','Gb':'F#','Cb':'B'}}[mode]
+    if name in aliases:return aliases[name]
+    raise ValueError('unsupported key')
+
 VALUES={240:('16th',0),480:('eighth',0),720:('eighth',1),
         960:('quarter',0),1440:('quarter',1),1920:('half',0),
         2880:('half',1),3840:('whole',0)}
@@ -98,6 +109,7 @@ class Score:
     def __post_init__(self):
         if type(self.bars)!=int or self.bars<1 or not self.voices or len({v.name for v in self.voices})!=len(self.voices):
             raise ValueError('invalid score')
+        object.__setattr__(self,'key',canonical_key(self.key,self.mode))
         if len(self.voices)>15:raise ValueError('maximum 15 pitched voices')
         if any(p.tick>=self.ticks for p in self.tempo.points):raise ValueError('tempo outside score')
         for v in self.voices:self.validate_voice(v)

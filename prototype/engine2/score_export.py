@@ -8,18 +8,14 @@ from dataclasses import asdict
 import json
 import xml.etree.ElementTree as ET
 import mido
-from score_core import PPQ,VALUES,sounding,sounding_end
-
-FIFTHS_MAJOR={'C':0,'G':1,'D':2,'A':3,'E':4,'B':5,'F#':6,'C#':7,'F':-1,'Bb':-2,'Eb':-3,'Ab':-4,'Db':-5,'Gb':-6,'Cb':-7}
-FIFTHS_MINOR={'A':0,'E':1,'B':2,'F#':3,'C#':4,'G#':5,'D#':6,'A#':7,'D':-1,'G':-2,'C':-3,'F':-4,'Bb':-5,'Eb':-6,'Ab':-7}
+from score_core import PPQ,VALUES,sounding,sounding_end,FIFTHS_MAJOR,FIFTHS_MINOR
 
 def write_score_midi(path,score,*,click=False,expressive=True):
     mid=mido.MidiFile(type=1,ticks_per_beat=PPQ)
     meta=mido.MidiTrack();mid.tracks.append(meta)
     meta.append(mido.MetaMessage('time_signature',numerator=score.meter.numerator,denominator=score.meter.denominator,time=0))
     key=score.key+('m' if score.mode=='minor' else '')
-    try:meta.append(mido.MetaMessage('key_signature',key=key,time=0))
-    except ValueError:pass
+    meta.append(mido.MetaMessage('key_signature',key=key,time=0))
     prev=0
     for point in score.tempo.points:
         meta.append(mido.MetaMessage('set_tempo',tempo=mido.bpm2tempo(point.bpm),time=point.tick-prev))
@@ -79,7 +75,7 @@ def write_musicxml(path,score):
     for i,v in enumerate(score.voices,1):
         sp=child(parts,'score-part',id=f'P{i}')
         child(sp,'part-name',v.name)
-    fifths=(FIFTHS_MINOR if score.mode=='minor' else FIFTHS_MAJOR).get(score.key,0)
+    fifths=(FIFTHS_MINOR if score.mode=='minor' else FIFTHS_MAJOR)[score.key]
     for i,v in enumerate(score.voices,1):
         part=child(root,'part',id=f'P{i}')
         for bar in range(score.bars):
