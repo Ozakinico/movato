@@ -32,7 +32,7 @@ class Session:
         origin=self.prior.origin if self.prior else now
         self.landing=origin+max(0,math.ceil((now+.025-origin)/beat))*beat
         # Only material before landing informs the cadence. Do not learn future notes.
-        material=p.material_until(self.landing)
+        material=p.material_until(self.landing,self.prior)
         self.landing_notes=tuple(plan_playing(self.director.close_notes(
             self.controller.intent,material=material),self.controller.intent,self.patches))
         self.audio.transition(self.landing)
@@ -62,8 +62,10 @@ class Session:
             return False
         p=self.planner
         # Preserve only material which had time to play, including any landing.
-        p.advance(min(now,self.landing),self.director)
-        p.commit_until(min(now,self.landing),self.director)
+        # The queued next phrase may have been cancelled by the transition.
+        # Never commit its notes; only the phrase actually selected at preparation.
+        if self.prior is not None:
+            p.commit_until(min(now,self.landing),self.director,self.prior)
         if self.landing_notes and now>self.landing:
             duration=now-self.landing
             notes=tuple(replace(x.note,duration=min(x.note.duration,duration-x.note.start))

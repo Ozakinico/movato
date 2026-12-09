@@ -77,8 +77,8 @@ class Planner:
             return self.current
         return self.previous
 
-    def material_until(self,now):
-        p=self.active_at(now)
+    def material_until(self,now,phrase=None):
+        p=phrase or self.active_at(now)
         if p is None:
             return self.history
         cutoff=max(0.,min(p.seconds,now-p.origin))
@@ -175,6 +175,7 @@ class Planner:
             self.direct=[n for n in self.direct if n.start>=self.history_origin]
         duration=self.duration(intent)
         # If stalled for an entire phrase, resume at now instead of flooding overdue audio.
+        # Rebase after a missed phrase, rather than scheduling a burst of stale notes.
         origin=max(self.boundary,now) if now-self.boundary>duration else self.boundary
         chosen=None
         if self.ready is not None:

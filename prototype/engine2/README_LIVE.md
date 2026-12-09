@@ -82,3 +82,12 @@ python render_playing.py auditions/first.mid --soundfont /path/to/gm.sf2 --bank 
 ## 統合機能版の確認
 
 Sessionによる終了・取消・再開の状態遷移、次小節の先読みと演奏済み記憶を分離。補助エンジンは推定調性と直前旋律に合わせる。認識、実際の音質、負荷の評価は別工程。設計レビューと受入項目は [REVIEW_PHASE1_4.md](../../docs/REVIEW_PHASE1_4.md)。
+
+## 追加の演奏表現・試聴
+
+--direct-program を明示した場合、auto中に右手の親指と人差し指を一定時間つまみ、右打点を行うと旋律入力に切り替わる。手を離すと元の指揮/ドラムへ戻る。C/Mによる明示モードが優先。しきい値は実機で調整する。モデルと補助生成に主旋律・低音・和声・色彩の役割別オーケストレーションを適用。楽器に応じた音域と同時発音上限、旋律の保護、低エネルギーでの装飾抑制を行う。追加の音符を複製して厚みを出すことはしない。
+
+```sh
+python audition_form.py --bars 16 --seed 42 --ensemble orchestral --output auditions/form16 --soundfont /path/to/gm.sf2
+```
+SoundFont指定なしでMIDI/JSONのみ。これは補助生成の長期構成確認で、学習済みモデルの音楽品質とは区別する。

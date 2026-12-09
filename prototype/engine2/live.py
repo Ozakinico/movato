@@ -17,6 +17,7 @@ from ensembles import PRESETS,select_programs,melody_pitch
 from motion import MotionTracker,EndingGesture
 from composition import Director,weave_theme
 from session import Session
+from orchestration import orchestrate
 
 # Preserve and reuse ONLY the motion probe and fallback from movato, not melo.
 PHASE1=Path(__file__).resolve().parent.parent/"phase1"
@@ -69,8 +70,13 @@ def generate(model,req,seed,programs):
         programs=programs,locked=req.theme,tonal=req.tonal,history=req.history,history_seconds=req.history_seconds,
         register=req.intent.register,articulation=req.intent.articulation,
         tension=req.intent.tension,max_events=160)
-    return shape_performance(weave_theme(raw,req.theme,req.intent.profile,len(programs)) if req.theme else arrange(raw,(),req.intent.profile,max_programs=len(programs)),
+    # Internal motif anchors remain intact through shaping. They are not human locks.
+    arranged=weave_theme(raw,req.theme,req.intent.profile,len(programs)) if req.theme else arrange(raw,(),req.intent.profile,max_programs=len(programs))
+    arranged=orchestrate(arranged,programs,req.intent,theme=req.theme,context=req.history,seconds=req.seconds)
+    anchors=set(req.theme)
+    shaped=shape_performance([replace(n,locked=True) if n in anchors else n for n in arranged],
         req.intent.bpm,req.intent.profile,req.intent.swing)
+    return [replace(n,locked=False) if n.locked and replace(n,locked=False) in anchors else n for n in shaped]
 
 
 def main():
@@ -115,6 +121,8 @@ def main():
     ending=EndingGesture()
     motion_ms=(0.,0.)
     hand_count=0
+    from motion import PinchGate
+    pinch_gate=PinchGate()
     fallback=Fallback(a.seed,a.programs)
     worker=ThreadPoolExecutor(max_workers=1)
     model=None
@@ -151,6 +159,7 @@ def main():
                 hits=[]
                 gesture=()
                 ready=False
+                auto_melody=False
                 now=time.monotonic()
                 if a.keyboard:
                     image=np.zeros((480,640,3),dtype=np.uint8)
@@ -174,6 +183,7 @@ def main():
                         sx=(lm[11].x+lm[12].x)/2
                         # Mirror camera horizontal axis; chromatic pitch, explicit trigger.
                         finger_x=hands["right"].index[0]/(image.shape[1]/image.shape[0]) if "right" in hands else lm[16].x
+                        auto_melody=pinch_gate.update(now,hands['right'].pinch if 'right' in hands else None) and a.direct_program is not None
                         melody_position=clamp(.5+(sx-finger_x)/(3*scale))
                         ready=lm[15].y<sy-.05*scale and lm[16].y<sy-.05*scale
                         gate=lm[15].y<sy-.2*scale and abs(lm[15].x-lm[11].x)>.55*scale
@@ -198,6 +208,7 @@ def main():
                     else:
                         right.update(now,0,False)
                         left.update(now,0,False)
+                        pinch_gate.reset()
                     if not tracked and controller.state in ("PERFORMING","ENDING"):
                         gesture=ending.update(now,False,0.,0.,0.)
                     if session.rearm_block and tracked and not ready:
@@ -232,7 +243,7 @@ def main():
                 def hit(hand,strength):
                     if controller.state in ("ENDING","RELEASING"):
                         return
-                    result=controller.hit(now,hand)
+                    result=controller.hit(now,hand,melody_gate=auto_melody)
                     if result in ("kick","snare"):
                         pitch=36 if result=="kick" else 38
                         vel=round(35+80*strength)
@@ -265,6 +276,8 @@ def main():
                         phrase=planner.take(now,controller.intent,fallback,director)
                         theme=director.recall(phrase.intent,phrase.seconds) if phrase.source=="fallback" else ()
                         notes=weave_theme(phrase.notes,theme,phrase.intent.profile,len(a.programs)) if theme else phrase.notes
+                        if phrase.source=='fallback':
+                            notes=orchestrate(notes,a.programs,phrase.intent,theme=theme,context=planner.history,seconds=phrase.seconds)
                         played=plan_playing(notes,phrase.intent,patches)
                         if theme:
                             phrase=replace(phrase,recall=theme)
@@ -294,7 +307,7 @@ def main():
                 v=controller.intent
                 lines=[f"movato / live engine2  {controller.state}  {len(controller.taps)}/4",
                     f"BPM {v.bpm:.1f} | {v.profile} | energy {v.energy:.2f} | register {v.register:.2f}",
-                    f"Input {controller.mode} / {'conducting' if controller.conducting else 'drums'}",
+                    f"Input {controller.mode} / {'melody' if auto_melody else 'conducting' if controller.conducting else 'drums'}",
                     f"Model {model_status} | AI {planner.model_phrases} | fallback {planner.fallback_phrases}",
                     f"Playing {planner.active_at(now).source if planner.active_at(now) else '-'} | flags {audio.flags} | late {audio.scheduler.late}",
                     f"Audio {a.quality} | callback {100*audio.callback_load:.0f}% | peak {audio.synth.peak:.2f}",
@@ -318,6 +331,7 @@ def main():
                 if key==ord("r"):
                     session.reset()
                     right,left=Strike(),Strike()
+                    pinch_gate.reset()
                 if key==ord("c"):
                     controller.set_mode({"auto":"conduct","conduct":"drums","drums":"auto","melody":"auto"}[controller.mode])
                 if key==ord("m") and a.direct_program is not None:

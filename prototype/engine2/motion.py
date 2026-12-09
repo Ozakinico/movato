@@ -180,3 +180,27 @@ class MotionTracker:
         self.pose.close()
         if self.hands is not None:
             self.hands.close()
+
+class PinchGate:
+    """Opt-in direct melody gate. Hysteresis prevents one-frame role changes."""
+    def __init__(self):
+        self.reset()
+    def reset(self):
+        self.since=None
+        self.last=None
+        self.active=False
+    def update(self,now,value):
+        if value is None or (self.last is not None and now-self.last>.25):
+            self.reset()
+            if value is None: return False
+        self.last=now
+        if self.active:
+            if value<.52:
+                self.reset()
+            return self.active
+        if value>.72:
+            if self.since is None: self.since=now
+            if now-self.since>=.15: self.active=True
+        else:
+            self.since=None
+        return self.active

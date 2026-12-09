@@ -131,13 +131,14 @@ class Controller:
             return True
         return False
 
-    def hit(self,now,hand):
+    def hit(self,now,hand,melody_gate=False):
         if self.state in ("ENDING","RELEASING"):
             return None
         if self.state!="PERFORMING":
             self.cue(now,hand)
             return None
-        if self.mode=="melody" and hand=="right":
+        if hand=="right" and (self.mode=="melody" or (self.mode=="auto" and melody_gate)):
+            self.beats.clear()
             return "melody"
         conduct=self.mode=="conduct" or (self.mode=="auto" and self.conducting)
         if conduct and hand=="right":

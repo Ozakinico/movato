@@ -23,6 +23,7 @@ class Director:
         self.key_candidate=None
         self.key_votes=0
         self.section_bars=0.
+        self.key_silence=0.
         self.hist=[0.]*12
         self.last=()
         self.bars=0
@@ -53,6 +54,7 @@ class Director:
         self.bars+=bars
         candidate=self.estimate_tonal()
         if candidate is not None:
+            self.key_silence=0.
             if candidate==self.key_candidate:
                 self.key_votes+=1
             else:
@@ -63,6 +65,9 @@ class Director:
         else:
             self.key_candidate=None
             self.key_votes=0
+            self.key_silence+=bars
+            if self.key_silence>=8:
+                self.key=None
         old_state=self.state
         prev=intent.energy if self.energy is None else self.energy
         self.energy=prev*.65+intent.energy*.35
@@ -115,15 +120,21 @@ class Director:
         beat=60/intent.bpm
         shift=12 if intent.register>.82 else -12 if intent.register<.18 else 0
         factor=.85 if intent.articulation>.75 else 1.
+        # Vary rhythmic scale only when it fits the upcoming phrase; contour survives.
+        stretch=1.0
+        if self.theme_index%3==1 and intent.energy>.55: stretch=.75
+        elif self.theme_index%3==2 and intent.energy<.40: stretch=1.25
         result=[]
         selected=self.themes[self.theme_index%len(self.themes)] if self.themes else self.theme
+        if max(t for t,_,_,_ in selected.notes)*beat*stretch>=seconds-.06:
+            stretch=min(stretch,(seconds-.08)/max(.01,max(t for t,_,_,_ in selected.notes)*beat))
         for t,d,p,v in selected.notes:
-            start=t*beat
+            start=t*beat*stretch
             if start>=seconds-.06:
                 break
             pitch=p+shift
             if not 0<=pitch<=127: pitch=p
-            result.append(Event(start,min(d*beat*factor,seconds-start),pitch,selected.program,
+            result.append(Event(start,min(d*beat*factor*stretch,seconds-start),pitch,selected.program,
                 min(127,max(1,round(v*(.82+.35*intent.energy))))))
         return tuple(result) if len(result)>=3 else ()
     def returned(self):
