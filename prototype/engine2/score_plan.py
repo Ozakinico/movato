@@ -105,9 +105,10 @@ class Harmony:
         pcs=tuple(self.scale[(i+j)%7] for j in ((0,2,4,6) if extended else (0,2,4)))
         return Chord(pcs[0],pcs,pcs[min(inversion,2)],str(i+1)+('7' if extended else ''),('T','P','T','P','D','T','D')[i])
     def candidates(self,p,closing=False):
-        if self.last is None or closing:return [self.triad(0)]
+        if self.last is None:return [self.triad(0)]
         if self.last.resolution is not None:
             return [self.triad(self.last.resolution)]
+        if closing:return [self.triad(0)]
         out=[self.triad(i,extended=p.tension>.48 and i in (1,4,5)) for i in range(7)]
         # Minor-key leading-tone dominant; explicit resolution to tonic.
         t=self.tonic
@@ -125,7 +126,7 @@ class Harmony:
     def choose(self,p,plan,position,half,*,ending=False,hints=()):
         last=self.last
         closing=ending or (position==plan.length-1 and half==1 and plan.state in ('return','release'))
-        choices=self.candidates(p,closing=closing)
+        choices=[self.triad(0)] if ending else self.candidates(p,closing=closing)
         scored=[]
         for ch in choices:
             score=0.
@@ -138,6 +139,10 @@ class Harmony:
                 score+=.5*p.tension-.45
                 if half==1 and position==plan.length-1:score-=.7
             if ch.function=='D':score+=.6*(p.tension-.4)
+            # Brightness is independent of density and energy: favor the
+            # actual major/minor third of candidate colors rather than force a key.
+            if (ch.root+4)%12 in ch.pcs:score+=.5*(p.brightness-.5)
+            if (ch.root+3)%12 in ch.pcs:score-=.5*(p.brightness-.5)
             if plan.state=='release' and ch.function=='T':score+=.45
             if plan.state=='build' and ch.function=='P':score+=.35
             if position==plan.length-1 and half==0 and ch.function=='D':score+=.55

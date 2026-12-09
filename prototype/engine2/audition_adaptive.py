@@ -1,7 +1,7 @@
 """Reproducible listening suite: one score engine, different expression paths.
 The curves are test stimuli, not mandatory form or reference-song structure.
 """
-import argparse,json
+import argparse,json,math
 from dataclasses import asdict,replace
 from pathlib import Path
 from adaptive import AdaptiveComposer,adaptive_drums
@@ -31,19 +31,33 @@ def expression(name,i,bars,bpm):
     v=Intent(bpm,e,.43+.20*w,0.,1-f,t,d,f,.5)
     return v,Palette.from_intent(v,width=w,brightness=bright,drive=drive,depth=depth)
 
-def audition(bars,seed,ensemble,bpm,curve,model=None,baseline=False,ending=True):
+def audition(bars,seed,ensemble,bpm,curve,model=None,baseline=False,ending=True,ai_window=2):
     programs=select_programs(ensemble)
     composer=Composer(seed,programs,bpm) if baseline else AdaptiveComposer(seed,programs,bpm)
+    if ai_window not in (1,2,4):raise ValueError('AI window must be 1, 2 or 4 bars')
     notes=[];trace=[];history=();clock=0.;duration=240/bpm
+    block=();block_start=0
     for i in range(bars):
         v,p=expression(curve,i,bars,bpm)
         ideas=()
         if model is not None:
-            # Same local checkpoint; actual multi-part proposals instead of fake AI.
-            active=programs[:3]+programs[3:5]
-            ideas=model.generate(duration,(seed+i+1)%2**32,profile=v.profile,bpm=bpm,
-                 programs=active,tonal=composer.tonal(),history=history,history_seconds=duration if history else 0.,
-                 register=v.register,articulation=v.articulation,tension=v.tension,density=v.density,flow=v.flow,max_events=72)
+            # Decode a multi-bar phrase, retain timing/contour across bars.
+            # Actual rendered prior notes (not future reservations) condition it.
+            if i%ai_window==0:
+                block_start=i
+                span=min(ai_window,bars-i)*duration
+                hlen=min(clock,6.,29.9-span)
+                # With 43 BPM and four bars, leave at least 0.1s headroom.
+                hlen=max(0.,hlen);cut=clock-hlen
+                context=tuple(replace(n,start=max(n.start,cut)-cut,duration=min(n.end,clock)-max(n.start,cut))
+                    for n in notes if min(n.end,clock)>max(n.start,cut))
+                active=programs[:3]+programs[3:5]
+                block=model.generate(span,(seed+i+1)%2**32,profile=v.profile,bpm=bpm,
+                     programs=active,tonal=composer.tonal(),history=context,history_seconds=hlen,
+                     register=v.register,articulation=v.articulation,tension=v.tension,density=v.density,flow=v.flow,max_events=min(240,72*ai_window))
+            start=(i-block_start)*duration
+            ideas=tuple(replace(n,start=n.start-start,duration=min(n.duration,start+duration-n.start))
+                for n in block if start<=n.start<start+duration)
         raw=composer.compose(v,1,ideas) if baseline else composer.compose(v,1,ideas,palette=p,ending=ending and i==bars-1)
         ph=Phrase('model' if composer.used_model else 'fallback',clock,duration,v,raw,beats=tuple(clock+j*duration/4 for j in range(5)))
         fitted=align_generated(raw,ph)
@@ -55,6 +69,32 @@ def audition(bars,seed,ensemble,bpm,curve,model=None,baseline=False,ending=True)
         trace.append(row);clock+=duration
     return notes,trace,composer.tonal()
 
+def performance_controls(notes,trace,bpm):
+    """MIDI CC11 per sounding instrument. Shaped phrase envelopes, not master
+    gain pumping. Offline export only; the live CC path is unchanged."""
+    programs=sorted({n.program for n in notes if n.program!=128})
+    duration=240/bpm
+    result=[]
+    for p in programs:
+        # Stable moderate stereo spacing, identical for repeat renders.
+        pan=64 if p in (32,33,38,43) else 43+(p*17)%43
+        result.append((0.,p,10,pan))
+        previous=None
+        for i,row in enumerate(trace):
+            x=row.get('palette',row.get('intent',{}));e=x.get('energy',.5)
+            pos=row.get('position',0);length=row.get('phrase_length',2)
+            arc=math.sin(math.pi*(pos+.5)/length)
+            role=row.get('roles',{}).get(p,'support')
+            base=74+28*e+9*arc+(5 if role=='lead' else -3 if role in ('support','double') else 0)
+            target=round(max(50,min(120,base)))
+            if previous is None:previous=target
+            for step in range(4):
+                frac=step/4
+                value=round(previous+(target-previous)*frac+3*math.sin(math.pi*frac))
+                result.append(((i+frac)*duration,p,11,max(0,min(127,value))))
+            previous=target
+    return tuple(result)
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument('--bars',type=int,default=24)
@@ -63,6 +103,8 @@ def main():
     p.add_argument('--ensemble',default='orchestral')
     p.add_argument('--curve',choices=tuple(CURVES),default='expansive')
     p.add_argument('--ai',action='store_true')
+    p.add_argument('--ai-window',type=int,choices=(1,2,4),default=2)
+    p.add_argument('--static-mix',action='store_true',help='disable phrase CC expression and stereo placement')
     p.add_argument('--baseline',action='store_true')
     p.add_argument('--open-ended',action='store_true')
     p.add_argument('--device',choices=('cpu','mps'),default='cpu')
@@ -74,11 +116,12 @@ def main():
     if a.ai:
         from models import Anticipatory
         model=Anticipatory(a.device,cpu_threads=2)
-    notes,trace,key=audition(a.bars,a.seed,a.ensemble,a.bpm,a.curve,model,a.baseline,not a.open_ended)
+    notes,trace,key=audition(a.bars,a.seed,a.ensemble,a.bpm,a.curve,model,a.baseline,not a.open_ended,a.ai_window)
+    controls=() if a.static_mix or a.baseline else performance_controls(notes,trace,a.bpm)
     a.output.parent.mkdir(parents=True,exist_ok=True)
-    mid=a.output.with_suffix('.mid');write_midi(mid,notes,a.bpm)
+    mid=a.output.with_suffix('.mid');write_midi(mid,notes,a.bpm,controls=controls)
     meta={'seed':a.seed,'bpm':a.bpm,'curve':a.curve,'ensemble':a.ensemble,'key':key,'ai':a.ai,'baseline':a.baseline,
-          'bars':trace,'notes':[asdict(n) for n in notes]}
+          'bars':trace,'notes':[asdict(n) for n in notes],'controls':controls,'ai_window':a.ai_window,'static_mix':a.static_mix or a.baseline}
     a.output.with_suffix('.json').write_text(json.dumps(meta,indent=2),encoding='utf8')
     if a.soundfont:
         meta['audio']=render(mid,a.output.with_suffix('.wav'),a.soundfont)

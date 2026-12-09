@@ -77,3 +77,42 @@ class AdaptiveTests(unittest.TestCase):
         plan=PhrasePlan('develop',3,'A','answer',.6,'broken')
         c=h.choose(Palette.from_intent(Intent()),plan,0,0)
         self.assertEqual(c.root,7)
+
+    def test_related_answer_and_dynamic_density(self):
+        c=AdaptiveComposer(42,self.programs,108);v=Intent(108,.6,density=.9)
+        p=Palette.from_intent(v,drive=.8)
+        cell=c.rhythm_cell(p);answer=c.answer(cell,p)
+        self.assertNotEqual(cell,answer)
+        self.assertEqual(cell[0].interval,answer[0].interval)
+        sparse=c.express_cell(cell,Palette.from_intent(v,density=.15),0,3)
+        dense=c.express_cell(cell,p,0,3)
+        self.assertGreaterEqual(len(dense),len(sparse))
+    def test_multibar_neural_context_and_rebased_proposals(self):
+        class Model:
+            def __init__(self):self.calls=[]
+            def generate(self,seconds,seed,**kw):
+                self.calls.append((seconds,kw['history_seconds'],kw['history']))
+                beat=60/kw['bpm']
+                return [Event((i*4+t)*beat,.2,p,kw['programs'][0]) for i in range(round(seconds/(4*beat))) for t,p in ((0,64),(.5,67),(1.5,69))]
+        model=Model()
+        _,trace,_=audition(5,42,'orchestral',120,'expansive',model,ai_window=2)
+        self.assertEqual([x[0] for x in model.calls],[4.,4.,2.])
+        self.assertEqual(model.calls[0][1],0)
+        self.assertTrue(model.calls[1][2])
+        self.assertEqual([r['model_proposal_notes'] for r in trace],[3]*5)
+        self.assertTrue(any(r['model_used'] for r in trace))
+    def test_midi_expression_controls_export(self):
+        import tempfile,mido
+        from pathlib import Path
+        from midi_io import write_midi,read_midi
+        from audition_adaptive import performance_controls
+        ns,trace,_=audition(8,42,'orchestral',108,'expansive')
+        controls=performance_controls(ns,trace,108)
+        self.assertTrue(any(n==11 for _,_,n,_ in controls))
+        self.assertGreater(len({v for _,_,n,v in controls if n==11}),4)
+        with tempfile.TemporaryDirectory() as td:
+            path=Path(td)/'test.mid'
+            write_midi(path,ns,108,controls=controls)
+            messages=[msg for track in mido.MidiFile(path).tracks for msg in track]
+            self.assertTrue(any(msg.type=='control_change' and msg.control==11 for msg in messages))
+            self.assertEqual(len(read_midi(path)),len(ns))

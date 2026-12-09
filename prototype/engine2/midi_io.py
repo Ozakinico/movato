@@ -28,10 +28,14 @@ def read_midi(path, locked=False):
     return sorted(result,key=lambda n:(n.start,n.program,n.pitch))
 
 
-def write_midi(path, notes, bpm=120):
+def write_midi(path, notes, bpm=120, *, controls=()):
     # Use one channel per program, with drums on 9. The real times remain independent of BPM.
     import math
     notes=tuple(notes)
+    controls=tuple(controls)
+    for time,program,number,value in controls:
+        if not math.isfinite(time) or time<0 or type(program) is not int or not 0<=program<128 or type(number) is not int or not 0<=number<=127 or type(value) is not int or not 0<=value<=127:
+            raise ValueError('invalid MIDI control event')
     if not math.isfinite(bpm) or bpm <= 0:
         raise ValueError("BPM must be positive")
     path = Path(path)
@@ -67,10 +71,13 @@ def write_midi(path, notes, bpm=120):
             if n.program!=program:
                 continue
             a,b=tick(n.start),max(tick(n.start)+1,tick(n.end))
-            events.append((a,1,n.pitch,n.velocity))
+            events.append((a,2,n.pitch,n.velocity))
             events.append((b,0,n.pitch,0))
+        for time,p,number,value in controls:
+            if p==program:events.append((tick(time),1,number,value))
         last=0
-        for t,on,pitch,v in sorted(events):
-            track.append(mido.Message("note_on" if on else "note_off",channel=channel,note=pitch,velocity=v,time=t-last))
+        for t,kind,pitch,v in sorted(events):
+            if kind==1:track.append(mido.Message('control_change',channel=channel,control=pitch,value=v,time=t-last))
+            else:track.append(mido.Message('note_on' if kind==2 else 'note_off',channel=channel,note=pitch,velocity=v,time=t-last))
             last=t
     mid.save(str(path))

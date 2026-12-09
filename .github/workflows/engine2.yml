@@ -56,7 +56,7 @@ jobs:
       - run: python audition.py --seconds 3 --seed 42 --output auditions/smoke
         env:
           OMP_NUM_THREADS: '2'
-      - run: python audition_adaptive.py --bars 4 --ai --seed 42 --output auditions/adaptive-ai
+      - run: python audition_adaptive.py --bars 4 --ai --seed 42 --ai-window 2 --output auditions/adaptive-ai
         env:
           OMP_NUM_THREADS: '2'
       - run: python smoke_live.py

@@ -51,6 +51,7 @@ class AdaptiveComposer:
         self.harmony=Harmony(seed^0x5F35,tonic,mode)
         self.form=Form(seed^0x9173)
         self.motifs={}
+        self.answers={}
         self.previous={}
         self.roles={}
         self.bar=0
@@ -78,6 +79,38 @@ class AdaptiveComposer:
             contour.append(contour[-1]+step)
             if i>=len(ts)//2 or self.rng.random()<.22:direction=-direction
         return tuple(Cell(t,q,min(1.8,(ts[i+1] if i+1<len(ts) else 4)-t)) for i,(t,q) in enumerate(zip(ts,contour)))
+    def answer(self,cell,p):
+        # Related but not identical rhythm and contour. Keep the opening
+        # interval identity while changing the later trajectory and landing.
+        opening=cell[0].time
+        result=[]
+        for i,c in enumerate(cell):
+            t=round((opening+(c.time-opening)*.86+(0 if i==0 else .25))*4)/4
+            if t>=3.75:continue
+            q=c.interval if i<2 else round(-.65*c.interval+2)
+            result.append(Cell(t,q,c.length*(1.15 if i==len(cell)-1 else .85)))
+        result=tuple(sorted({c.time:c for c in result}.values(),key=lambda c:c.time))
+        return result if len(result)>=2 else cell
+
+    def express_cell(self,cell,p,position,length):
+        # Adjust actual attacks on every bar; do not redefine the stored subject.
+        # In sparse phrases retain the identifying first two attacks and a landing.
+        cell=list(cell)
+        if p.density<.32 and len(cell)>3:
+            cell=[cell[0],cell[1],cell[-1]]
+        elif p.density>.68 and p.drive>.55 and len(cell)<7:
+            gaps=[(b.time-a.time,i) for i,(a,b) in enumerate(zip(cell,cell[1:])) if b.time-a.time>=.75]
+            if gaps:
+                _,i=max(gaps)
+                a,b=cell[i:i+2];t=round((a.time+b.time)*2)/4
+                if a.time<t<b.time:
+                    cell.insert(i+1,Cell(t,round((a.interval+b.interval)/2),.45))
+        if position==length-1 and len(cell)>=3 and p.flow>.58:
+            # An audible phrase end may leave a rest rather than cram a new attack.
+            last=cell[-1]
+            if last.time>3.25:cell[-1]=replace(last,time=3.25,length=.6)
+        return tuple(sorted({c.time:c for c in cell}.values(),key=lambda c:c.time))
+
     def vary(self,cell,kind,position,p):
         if position==0 and kind in ('statement','return'):return cell
         if kind=='fragment':
@@ -154,11 +187,15 @@ class AdaptiveComposer:
             if motif_id not in self.motifs:
                 self.motifs[motif_id]=idea or self.rhythm_cell(p)
                 if idea:self.used_model=True
-            cell=self.vary(self.motifs[motif_id],plan.variation,pos,p)
+            if motif_id not in self.answers:
+                self.answers[motif_id]=self.answer(self.motifs[motif_id],p)
+            source=self.answers[motif_id] if pos%2==1 else self.motifs[motif_id]
+            cell=self.vary(source,plan.variation,pos,p)
             # Neural proposals can supply an answer at a phrase interior, not replace the whole subject.
             if idea and pos>0 and pos%2==1 and plan.variation!='return':
                 cell=idea;self.used_model=True
             if not cell:cell=self.motifs[motif_id]
+            cell=self.express_cell(cell,p,pos,plan.length)
             cell=tuple(sorted({c.time:c for c in cell if c.time<4}.values(),key=lambda c:c.time))
             if finish:cell=(Cell(0,0,1.),Cell(2,0,2.))
             lo,hi=range_for(lead,'lead')
@@ -168,6 +205,7 @@ class AdaptiveComposer:
             melodic=[]
             # Write the lead, respecting harmonic boundaries and phrase-level dynamics.
             arc=math.sin(math.pi*(pos+.5)/plan.length)
+            model_roles=['lead'] if idea and (self.used_model or (pos>0 and pos%2==1 and plan.variation!='return')) else []
             for i,c in enumerate(cell):
                 ch=chord_at(c.time)
                 prev=self.previous.get('lead',anchor)
@@ -235,7 +273,7 @@ class AdaptiveComposer:
                 if role=='counter':
                     neural=model_cell(proposal,program,beat,offset)
                     times=[c.time for c in neural] if neural else ([.75,2.75] if pos%2==0 else [1.5,3.25])
-                    if neural:self.used_model=True
+                    if neural:self.used_model=True;model_roles.append('counter')
                 elif role=='pulse':
                     times=[i*.5 for i in range(8)] if p.drive>.70 else [.5,1.5,2.5,3.5]
                 elif role=='support':times=[0.,2.]
@@ -253,9 +291,12 @@ class AdaptiveComposer:
                     if role=='counter' and neural:target+=neural[min(i,len(neural)-1)].interval*.35
                     if role=='pulse':target=lo+(hi-lo)*(.3+.12*(i%3))
                     pcs=ch.pcs
-                    choices=[q for q in range(lo,hi+1) if q%12 in pcs and not any(abs(q-n)<=2 for n in sounding)]
+                    active_notes=[n for n in local if n.start<=(offset+t)*beat<n.end]
+                    choices=[q for q in range(lo,hi+1) if q%12 in pcs and not any(abs(q-n)<=2 for n in sounding)
+                             and not any(abs(q-n.pitch)<=2 and min(q,n.pitch)<65 for n in active_notes)]
                     if not choices:continue
-                    q=min(choices,key=lambda q:(abs(q-target)+(.6 if q==previous else 0),q))
+                    if len(active_notes)>=max(3,round(3+4*p.depth)):continue
+                    q=min(choices,key=lambda q:(abs(q-target)+(.6 if q==previous else 0)+sum(.7 for n in active_notes if q%12==n.pitch%12),q))
                     length={'counter':.84+.58*p.flow,'pulse':.30+.17*p.flow,'color':.44,'support':1.78}[role]
                     if i+1<len(times):length=min(length,times[i+1]-t)
                     length=min(length,(2 if t<2 else 4)-t)
@@ -266,7 +307,8 @@ class AdaptiveComposer:
             self.last_trace.append(dict(bar=self.bar+1,section=plan.state,phrase=self.form.index,position=pos,
                  phrase_length=plan.length,motif=motif_id,variation=plan.variation,texture=plan.texture,
                  roles=roles,chords=[ch.label for ch in chords],chord_pcs=[ch.pcs for ch in chords],
-                 bass_pcs=[ch.bass for ch in chords],ending=finish,model_material=bool(idea),palette=vars(p)))
+                 bass_pcs=[ch.bass for ch in chords],ending=finish,model_material=bool(model_roles),model_roles=model_roles,
+                 harmony_hint_pcs=sorted(set(hints)),palette=vars(p)))
             self.bar+=1
         return tuple(sorted(out,key=lambda n:(n.start,n.program,n.pitch)))
 
