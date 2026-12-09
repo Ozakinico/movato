@@ -30,7 +30,8 @@ class Session:
         self.prior=p.active_at(now)
         beat=60/(self.prior.intent.bpm if self.prior else self.controller.intent.bpm)
         origin=self.prior.origin if self.prior else now
-        self.landing=origin+max(0,math.ceil((now+.025-origin)/beat))*beat
+        grid=p.beat_grid()
+        self.landing=next((t for t in grid if t>=now+.025),origin+max(0,math.ceil((now+.025-origin)/beat))*beat)
         # Only material before landing informs the cadence. Do not learn future notes.
         material=p.material_until(self.landing,self.prior)
         self.landing_notes=tuple(plan_playing(self.director.close_notes(

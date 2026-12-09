@@ -20,12 +20,16 @@ class Scheduler:
         self.events=[]
         self.ids=itertools.count()
         self.active={}
+        self.direct_ids=set()
         self.epoch=0
         self.late=0
 
     def reset(self):
         self.epoch+=1
         self.commands.put(("reset",self.epoch))
+
+    def retime(self,anchor,ratio):
+        self.commands.put(('retime',self.epoch,anchor,ratio))
 
     def transition(self,at):
         self.commands.put(('transition',self.epoch,at))
@@ -53,6 +57,7 @@ class Scheduler:
             if cmd[0]=="reset":
                 self.events.clear()
                 self.active.clear()
+                self.direct_ids.clear()
                 for ch in self.channels.values():
                     synth.all_sounds_off(ch)
                 if hasattr(synth,"reset_room"):
@@ -62,18 +67,28 @@ class Scheduler:
                         if ch!=9:
                             synth.cc(ch,1,0)
                             synth.cc(ch,11,100)
+            elif cmd[0]=="retime":
+                _,epoch,anchor,ratio=cmd
+                if epoch==self.epoch:
+                    anchor=max(anchor,start)
+                    self.events=[(anchor+(e[0]-anchor)*ratio,*e[1:])
+                        if e[0]>anchor and e[1]!=-1 and e[2] not in self.direct_ids else e
+                        for e in self.events]
+                    heapq.heapify(self.events)
             elif cmd[0]=="transition":
                 _,epoch,at=cmd
                 if epoch==self.epoch:
                     at=max(start,at)
                     self.events=[e for e in self.events if e[0]<at]
                     heapq.heapify(self.events)
+                    self.direct_ids.intersection_update(e[2] for e in self.events)
                     heapq.heappush(self.events,(at,-1,next(self.ids),-1,-1,0,None))
             elif cmd[0]=="release":
                 self.events.clear()
                 for ch,pitch in self.active:
                     synth.noteoff(ch,pitch)
                 self.active.clear()
+                self.direct_ids.clear()
             elif cmd[0]=="cc":
                 _,epoch,ch,number,value=cmd
                 if epoch==self.epoch:
@@ -83,7 +98,8 @@ class Scheduler:
                 if epoch!=self.epoch:
                     continue
                 # None denotes a direct hit at the next available output block.
-                if at is None:
+                direct=at is None
+                if direct:
                     at=start
                 end=at+duration
                 if end<=start:
@@ -92,6 +108,7 @@ class Scheduler:
                 if at<start:
                     self.late+=1
                     at=start
+                if direct: self.direct_ids.add(ident)
                 heapq.heappush(self.events,(at,1,ident,ch,pitch,vel,style))
                 heapq.heappush(self.events,(end,0,ident,ch,pitch,0,None))
         pos=0
@@ -115,9 +132,11 @@ class Scheduler:
                     synth.articulate(ch,style,not any(other[0]==ch and other!=key for other in self.active))
                 self.active[key]=ident
                 synth.noteon(ch,pitch,vel)
-            elif self.active.get(key)==ident:
-                synth.noteoff(ch,pitch)
-                self.active.pop(key,None)
+            else:
+                self.direct_ids.discard(ident)
+                if self.active.get(key)==ident:
+                    synth.noteoff(ch,pitch)
+                    self.active.pop(key,None)
         if pos<frames:
             write(pos,frames,synth.get_samples(frames-pos))
 
@@ -170,6 +189,10 @@ class LiveAudio:
 
     def reset(self):
         self.scheduler.reset()
+
+    def retime(self,warp):
+        anchor=self.stream.time+(warp.anchor-time.monotonic())
+        self.scheduler.retime(anchor,warp.ratio)
 
     def transition(self,at):
         target=self.stream.time+(at-time.monotonic())

@@ -21,6 +21,7 @@ from orchestration import orchestrate
 from motion_expression import ExpressionReader,IntentFollower,body_sample,expression_blocked
 from camera import scan,choose,open_selected
 from camera_names import backend_name,ascii_name,title
+from transport import ConductorClock
 
 # Preserve and reuse ONLY the motion probe and fallback from movato, not melo.
 PHASE1=Path(__file__).resolve().parent.parent/"phase1"
@@ -99,6 +100,7 @@ def main():
     p.add_argument("--camera",type=int,default=None,help="camera index; if omitted, choose using preview")
     p.add_argument("--list-cameras",action="store_true")
     p.add_argument("--camera-scan",type=int,choices=range(1,17),default=6)
+    p.add_argument("--fixed-phrase-tempo",action="store_true",help="disable live beat retiming for A/B comparison")
     p.add_argument("--basic-expression",action="store_true",help="compare old spread/height mapping")
     p.add_argument("--motion",choices=("lite","full","heavy"),default="full")
     p.add_argument("--no-hands",action="store_true")
@@ -133,6 +135,7 @@ def main():
     import numpy as np
     controller=Controller(a.bpm)
     planner=Planner(a.bars)
+    conductor=ConductorClock()
     director=Director(a.programs)
     ending=EndingGesture()
     motion_ms=(0.,0.)
@@ -189,13 +192,12 @@ def main():
                 if controller.state!=last_motion_state:
                     motion_reader.reset()
                     follower.reset()
+                    conductor.reset()
                     last_motion_state=controller.state
                 now=time.monotonic()
                 if a.keyboard:
                     image=np.zeros((480,640,3),dtype=np.uint8)
-                    if not tracked:
-                        motion_reader.reset()
-                        follower.reset()
+                    tracking_ok=True
                     if controller.state not in ("ENDING","RELEASING"):
                         controller.update(now,True)
                 else:
@@ -249,6 +251,9 @@ def main():
                         right.update(now,0,False)
                         left.update(now,0,False)
                         pinch_gate.reset()
+                        conductor.reset()
+                        motion_reader.reset()
+                        follower.reset()
                     if not tracked and controller.state in ("PERFORMING","ENDING"):
                         gesture=ending.update(now,False,0.,0.,0.)
                     if session.rearm_block and tracked and not ready:
@@ -291,13 +296,21 @@ def main():
                     if controller.state in ("ENDING","RELEASING"):
                         return
                     result=controller.hit(now,hand,melody_gate=auto_melody)
-                    if result in ("kick","snare"):
+                    if result=="beat" and not a.fixed_phrase_tempo:
+                        warp=conductor.tap(now,planner.beat_grid())
+                        if warp is not None:
+                            audio.retime(warp)
+                            planner.retime(warp)
+                            log.append({"rubato":warp.ratio,"time":now,"phase_error":conductor.error})
+                    elif result in ("kick","snare"):
                         pitch=36 if result=="kick" else 38
                         vel=round(35+80*strength)
+                        if hand=='right': conductor.reset()
                         audio.drum(pitch,vel)
                         planner.direct_hit(now,pitch,vel)
                         log.append({"direct":result,"time":now,"velocity":vel})
                     elif result=="melody" and a.direct_program is not None:
+                        conductor.reset()
                         pitch=melody_pitch(melody_position,*melody_range)
                         vel=round(35+80*strength)
                         duration=min(.6,30/controller.intent.bpm)
@@ -382,6 +395,7 @@ def main():
                 if key==ord("r"):
                     direct_hold_until=hold_until=-1.
                     session.reset()
+                    conductor.reset()
                     right,left=Strike(),Strike()
                     pinch_gate.reset()
                     motion_reader.reset()

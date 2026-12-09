@@ -26,6 +26,7 @@ class Phrase:
     notes: tuple
     request: Request|None=None
     recall: tuple=()
+    beats: tuple=()
 
 
 class Planner:
@@ -118,6 +119,24 @@ class Planner:
         if self.current is not None and now>=self.current.origin+self.current.seconds:
             self.commit_until(self.current.origin+self.current.seconds,director,self.current)
 
+    def beat_grid(self):
+        return tuple(sorted(set(t for p in (self.previous,self.current) if p for t in p.beats)))
+
+    def retime(self,warp):
+        """Map pending symbolic phrase timestamps by the same warp as audio.
+        Already elapsed material and direct inputs retain wall-clock times."""
+        def update(p):
+            if p is None or p.origin+p.seconds<=warp.anchor: return p
+            origin=warp(p.origin)
+            notes=tuple(replace(n,start=warp(p.origin+n.start)-origin,
+                duration=warp(p.origin+n.end)-warp(p.origin+n.start))
+                for n in p.notes)
+            return replace(p,origin=origin,seconds=warp(p.origin+p.seconds)-origin,
+                notes=notes,beats=tuple(warp(t) for t in p.beats))
+        self.previous=update(self.previous)
+        self.current=update(self.current)
+        if self.boundary is not None: self.boundary=warp(self.boundary)
+
     def duration(self,intent):
         return self.bars*240/intent.bpm
 
@@ -201,6 +220,7 @@ class Planner:
             self.fallback_phrases+=1
         if director is not None and self.current is not None and self.current.origin+self.current.seconds>now:
             self.previous=self.current
+        chosen=replace(chosen,beats=tuple(origin+i*duration/(self.bars*4) for i in range(self.bars*4+1)))
         self.current=chosen
         self.boundary=origin+duration
         return chosen
