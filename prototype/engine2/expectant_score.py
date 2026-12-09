@@ -9,6 +9,7 @@ from score_core import Score,Voice,Symbol,Tempo,TempoMap,PPQ,sounding,rest_span,
 from metrical_rhythm import RhythmComposer,RhythmIntent,pattern_key,slot_symbols,legal_value
 from tonal_score import Key,chord,phrase_boundaries,harmony_candidates,attacks_for,choose_voicing
 from expectation import pitch_prior,surprise,expectation_cost,neural_prior
+from score_voiceleading import choose_voice_path
 
 @dataclass(frozen=True)
 class MusicalIntent:
@@ -175,16 +176,16 @@ def compose_expectant(bars,bpm,seed,meter,intent,key=Key(),program=0,*,model_not
             art='legato' if intent.rhythm.flow>.65 else 'normal' if intent.rhythm.flow>.4 else 'staccato'
             symbols.extend(slot_symbols(t,s,q,meter,66+4*meter.weight(s.offset)+(4 if s.intent=='syncopation' else 0),art,role))
     melody=Voice('melody',program,tuple(symbols))
-    parts=[[],[],[]];old=None
-    for span in spans:
-        ch=span.chord;voicing=choose_voicing(ch,old);old=voicing
+    parts=[[],[],[]]
+    voicings=choose_voice_path(spans,melody,key,{b for b,_ in boundaries},meter)
+    for span,voicing in zip(spans,voicings):
         for j,q in enumerate(voicing):
             parts[j].extend(tied_note(span.start,span.end-span.start,q,meter,velocity=58 if j==0 else 48,
                 articulation='tenuto',role='bass' if j==0 else 'inner'))
     voices=(melody,Voice('bass',0,tuple(parts[0])),Voice('inner 1',0,tuple(parts[1])),Voice('inner 2',0,tuple(parts[2])))
     score=Score(meter,TempoMap((Tempo(0,bpm),)),bars,voices,key.name,key.mode)
     report=dict(phrases=[dict(end_measure=b+1,cadence=c) for b,c in boundaries],
-        harmony=[dict(start=s.start,end=s.end,**asdict(s.chord)) for s in spans],
+        harmony=[dict(start=s.start,end=s.end,bass_pitch=v[0],voicing=v,**asdict(s.chord)) for s,v in zip(spans,voicings)],
         melody=info,candidates=len(candidates),model_proposal_notes=len(model_notes),
         model_interval_prior=prior,model_changed_selected_melody=model_influence,
         expectation_model='hand-designed contextual prior, not measured listener expectation')

@@ -9,8 +9,9 @@ import json
 import xml.etree.ElementTree as ET
 import mido
 from score_core import PPQ,VALUES,sounding,sounding_end,FIFTHS_MAJOR,FIFTHS_MINOR
+from score_groove import performance,expression_cc
 
-def write_score_midi(path,score,*,click=False,expressive=True):
+def write_score_midi(path,score,*,click=False,expressive=True,groove=None):
     mid=mido.MidiFile(type=1,ticks_per_beat=PPQ)
     meta=mido.MidiTrack();mid.tracks.append(meta)
     meta.append(mido.MetaMessage('time_signature',numerator=score.meter.numerator,denominator=score.meter.denominator,time=0))
@@ -23,8 +24,9 @@ def write_score_midi(path,score,*,click=False,expressive=True):
     meta.append(mido.MetaMessage('end_of_track',time=score.ticks-prev))
     def emit(track,channel,events):
         last=0
-        for t,on,pitch,vel in sorted(events):
-            track.append(mido.Message('note_on' if on else 'note_off',channel=channel,note=pitch,velocity=vel,time=t-last))
+        for t,kind,pitch,vel in sorted(events):
+            if kind==2:track.append(mido.Message('control_change',channel=channel,control=pitch,value=vel,time=t-last))
+            else:track.append(mido.Message('note_on' if kind else 'note_off',channel=channel,note=pitch,velocity=vel,time=t-last))
             last=t
         track.append(mido.MetaMessage('end_of_track',time=max(0,score.ticks-last)))
     channels=[i for i in range(16) if i!=9]
@@ -33,9 +35,10 @@ def write_score_midi(path,score,*,click=False,expressive=True):
         tr.append(mido.MetaMessage('track_name',name=v.name,time=0))
         tr.append(mido.Message('program_change',program=v.program,channel=ch,time=0))
         events=[]
-        for first,end,last in sounding(v):
-            off=sounding_end(last,expressive)
-            events.extend(((first.start,1,first.pitch,first.velocity),(max(first.start+1,off),0,first.pitch,0)))
+        for first,start,off,velocity in performance(v,score,groove,expressive):
+            events.extend(((start,1,first.pitch,velocity),(off,0,first.pitch,0)))
+        if expressive:
+            events.extend((t,2,number,value) for t,number,value in expression_cc(score,v,groove))
         emit(tr,ch,events)
     if click:
         tr=mido.MidiTrack();mid.tracks.append(tr)
@@ -127,14 +130,16 @@ def score_json(score):
             s.update(measure=bar,beat=str(beat),metrical_weight=score.meter.weight(s['start']),note_type=VALUES[s['duration']][0],dots=VALUES[s['duration']][1])
     return d
 
-def save_score(base,score,soundfont=None,*,analysis=None):
+def save_score(base,score,soundfont=None,*,analysis=None,groove=None):
     from export_take import render
     base=Path(base);base.parent.mkdir(parents=True,exist_ok=True)
     midi=base.with_suffix('.mid');click=base.with_suffix('.click.mid')
-    write_score_midi(midi,score);write_score_midi(click,score,click=True)
+    write_score_midi(midi,score,groove=groove);write_score_midi(click,score,click=True,groove=groove)
     write_musicxml(base.with_suffix('.musicxml'),score)
     data=score_json(score)
     if analysis is not None:data['analysis']=analysis
+    if groove is not None:
+        data['performance']={'groove':asdict(groove),'voices':{v.name:[dict(notated_tick=n.start,performed_tick=t,end_tick=end,velocity=vel) for n,t,end,vel in performance(v,score,groove)] for v in score.voices}}
     path=base.with_suffix('.json');path.write_text(json.dumps(data,indent=2),encoding='utf8')
     if soundfont:
         data['audio']={'music':render(midi,base.with_suffix('.wav'),soundfont),
