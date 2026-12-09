@@ -29,6 +29,7 @@ from harmony_plan import plan_harmony
 from rhythm import next_slot,align_generated,accompaniment
 from guide import draw_targets,panel
 from startup import CountStroke,ready_pose,count_point
+from coherent import Composer
 
 # Preserve and reuse ONLY the motion probe and fallback from movato, not melo.
 PHASE1=Path(__file__).resolve().parent.parent/"phase1"
@@ -94,6 +95,15 @@ def generate(model,req,seed,programs):
     return fit_phrase([replace(n,locked=False) if n.locked and replace(n,locked=False) in anchors else n for n in shaped],req.seconds)
 
 
+def generate_ideas(model,req,seed,programs):
+    # Restrict decoding to one proposed melodic voice. Other parts are composed
+    # locally under the single harmonic plan, not independently generated.
+    return model.generate(req.seconds,seed,profile=req.intent.profile,bpm=req.intent.bpm,
+        programs=programs[:1],tonal=req.tonal,history=req.history,history_seconds=req.history_seconds,
+        register=req.intent.register,articulation=req.intent.articulation,tension=req.intent.tension,
+        density=req.intent.density,flow=req.intent.flow,max_events=48)
+
+
 def main():
     p=argparse.ArgumentParser()
     p.add_argument("--soundfont",type=Path)
@@ -116,7 +126,8 @@ def main():
     p.add_argument("--motion",choices=("lite","full","heavy"),default="full")
     p.add_argument("--no-hands",action="store_true")
     p.add_argument("--camera-height",type=int,choices=(480,720,1080),default=720)
-    p.add_argument("--seed",type=int,default=42)
+    p.add_argument("--seed",type=int,default=None,help="fixed seed for reproducibility; random per performance otherwise")
+    p.add_argument("--legacy-composer",action="store_true",help="compare previous whole-phrase replacement architecture")
     p.add_argument("--bpm",type=int,default=108)
     p.add_argument("--left-cue",action="store_true",help="optional shortcut: left downstroke starts at preset BPM")
     p.add_argument("--tempo-mode",choices=("fixed","follow"),default="fixed")
@@ -132,6 +143,8 @@ def main():
     p.add_argument("--record",type=Path,help="optional MIDI and dispatched-note JSON recording base path")
     p.add_argument("--log",type=Path,default=Path("auditions/live.json"))
     a=p.parse_args()
+    import secrets
+    run_seed=a.seed if a.seed is not None else secrets.randbits(32)
     if not 0<=a.tempo_assist<=1: p.error('tempo assist must be 0–1')
     if not .5<=a.motion_sensitivity<=2.: p.error('motion sensitivity must be .5–2')
     if a.camera is not None and a.camera<0: p.error('camera index must be nonnegative')
@@ -169,7 +182,9 @@ def main():
     tracking_ok=False
     last_drum=None
     hit_flash={}
-    fallback=Fallback(a.seed,a.programs)
+    fallback=Fallback(run_seed,a.programs)
+    composer=None
+    performance_seed=run_seed
     worker=ThreadPoolExecutor(max_workers=1)
     model=None
     loading=None
@@ -410,16 +425,32 @@ def main():
                 if controller.state in ("SCHEDULED","PERFORMING"):
                     if planner.boundary is None:
                         planner.begin(controller.deadline)
-                        fallback=Fallback(a.seed,a.programs)
+                        performance_seed=a.seed if a.seed is not None else secrets.randbits(32)
+                        fallback=Fallback(performance_seed,a.programs)
+                        composer=Composer(performance_seed,a.programs,controller.intent.bpm)
+                        log.append({'composer':'legacy' if a.legacy_composer else 'coherent','seed':performance_seed,'bpm':controller.intent.bpm,'tonal':composer.tonal()})
                     planner.advance(now,director)
                     if planner.due(now):
-                        fallback.align(director)
-                        phrase=planner.take(now,controller.intent,fallback,director)
-                        theme=director.recall(phrase.intent,phrase.seconds) if phrase.source=="fallback" else ()
-                        notes=weave_theme(phrase.notes,theme,phrase.intent.profile,len(a.programs)) if theme else phrase.notes
-                        if phrase.source=='fallback':
-                            notes=add_colors(notes,a.programs,phrase.intent,phrase.seconds)
-                            notes=orchestrate(notes,a.programs,phrase.intent,theme=theme,context=planner.history,seconds=phrase.seconds)
+                        if a.legacy_composer:
+                            fallback.align(director)
+                            phrase=planner.take(now,controller.intent,fallback,director)
+                            theme=director.recall(phrase.intent,phrase.seconds) if phrase.source=="fallback" else ()
+                            notes=weave_theme(phrase.notes,theme,phrase.intent.profile,len(a.programs)) if theme else phrase.notes
+                            if phrase.source=='fallback':
+                                notes=add_colors(notes,a.programs,phrase.intent,phrase.seconds)
+                                notes=orchestrate(notes,a.programs,phrase.intent,theme=theme,context=planner.history,seconds=phrase.seconds)
+                        else:
+                            # One composer advances once per phrase, whether neural ideas arrive or not.
+                            phrase=planner.take(now,controller.intent,lambda *_:(),director)
+                            theme=()
+                            proposed=phrase.notes if phrase.source=='model' else ()
+                            notes=composer.compose(phrase.intent,planner.bars,proposed)
+                            if phrase.source=='model' and not composer.used_model:
+                                planner.model_phrases-=1
+                                planner.fallback_phrases+=1
+                                phrase=replace(phrase,source='fallback',request=None)
+                            director.key=composer.tonal()
+                            phrase=replace(phrase,request=None)
                         if not a.free_generated_timing:
                             notes=align_generated(notes,phrase)
                         played=plan_playing(notes,phrase.intent,patches)
@@ -440,11 +471,11 @@ def main():
                         req=planner.request(controller.intent)
                         if req is not None:
                             theme=director.recall(req.intent,req.seconds)
-                            key=director.tonal()
-                            req=replace(req,theme=theme,tonal=key,harmony=plan_harmony(key,req.history,theme,req.intent,req.seconds,a.programs))
+                            key=director.tonal() if a.legacy_composer else composer.tonal()
+                            req=replace(req,theme=theme if a.legacy_composer else (),tonal=key,harmony=plan_harmony(key,req.history,theme,req.intent,req.seconds,a.programs) if a.legacy_composer else ())
                             planner.pending=req
                             pending_req=req
-                            future=worker.submit(generate,model,req,(a.seed+req.sequence)%2**32,tuple(a.programs))
+                            future=worker.submit(generate if a.legacy_composer else generate_ideas,model,req,(performance_seed+req.sequence)%2**32,tuple(a.programs))
                             model_status="generating"
                     controller.tick(time.monotonic())
                     if controller.state=="PERFORMING":

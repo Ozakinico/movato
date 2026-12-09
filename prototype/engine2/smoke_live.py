@@ -32,3 +32,14 @@ print(json.dumps({"model":model.revision,"history_seconds":req.history_seconds,
  "history_notes":len(req.history),"generation_seconds":elapsed,"load_seconds":load,
  "phrase_seconds":phrase.seconds,"model_notes":len(phrase.notes),
  "source":phrase.source,"theme_notes":len(req.theme)},indent=2))
+
+# Also exercise the new live neural-idea path with the actual checkpoint.
+from live import generate_ideas
+from coherent import Composer
+c=Composer(42,(0,32,24),120)
+req2=replace(req,theme=(),harmony=(),tonal=c.tonal())
+ideas=generate_ideas(model,req2,43,(0,32,24))
+assert all(n.program==0 for n in ideas)
+mixed=c.compose(v,1,ideas)
+assert mixed and all(n.pitch%12 in c.scale for n in mixed)
+print(json.dumps({"idea_notes":len(ideas),"used_model":c.used_model,"coherent_notes":len(mixed)}))
