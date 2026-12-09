@@ -1,5 +1,5 @@
 import unittest
-from camera import scan,open_camera
+from camera import scan,open_camera,choose,Device
 
 class Frame:
     shape=(480,640,3)
@@ -35,3 +35,32 @@ class CameraTests(unittest.TestCase):
         self.assertFalse(cap.closed)
         self.assertEqual(frame.shape[1],640)
         cap.release()
+
+
+class PreviewCV(CV):
+    FONT_HERSHEY_SIMPLEX=0
+    LINE_AA=0
+    WND_PROP_VISIBLE=0
+    def __init__(self,keys):
+        super().__init__()
+        self.keys=iter(keys)
+    def flip(self,frame,*args): return frame
+    def rectangle(self,*args): pass
+    def putText(self,*args): pass
+    def imshow(self,*args): pass
+    def destroyWindow(self,*args): pass
+    def getWindowProperty(self,*args): return 1
+    def waitKey(self,*args): return next(self.keys)
+
+class PreviewTests(unittest.TestCase):
+    def test_switch_and_confirm(self):
+        cv=PreviewCV([ord('n'),13])
+        index,cap=choose(cv,[Device(0,640,480),Device(3,640,480)])
+        self.assertEqual(index,3)
+        self.assertTrue(cv.captures[0].closed)
+        self.assertFalse(cap.closed)
+        cap.release()
+    def test_cancel_releases(self):
+        cv=PreviewCV([27])
+        self.assertIsNone(choose(cv,[Device(0,640,480)]))
+        self.assertTrue(cv.captures[0].closed)

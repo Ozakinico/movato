@@ -44,14 +44,22 @@ def choose(cv,devices,height=720,preferred=0):
     indexes=[d.index for d in devices]
     pos=indexes.index(preferred) if preferred in indexes else 0
     cap=None
+    failures=0
     window="movato / choose camera"
     try:
         while True:
             if cap is None:
                 cap,frame=open_camera(cv,indexes[pos],height)
+                failures=0
             else:
                 ok,new=cap.read()
-                if ok and new is not None and getattr(new,"size",0): frame=new
+                if ok and new is not None and getattr(new,"size",0):
+                    frame=new
+                    failures=0
+                else:
+                    failures+=1
+                    if failures>=5:
+                        raise RuntimeError(f'Camera {indexes[pos]} stopped returning frames; reconnect and retry')
             image=cv.flip(frame,1)
             cv.rectangle(image,(0,0),(image.shape[1],76),(22,22,22),-1)
             cv.putText(image,f"Camera {indexes[pos]} ({pos+1}/{len(indexes)}) {frame.shape[1]}x{frame.shape[0]}",
@@ -60,7 +68,10 @@ def choose(cv,devices,height=720,preferred=0):
                 (8,52),cv.FONT_HERSHEY_SIMPLEX,.45,(255,255,255),1,cv.LINE_AA)
             cv.imshow(window,image)
             key=cv.waitKey(15)&255
-            if key in (10,13):
+            try:
+                if cv.getWindowProperty(window,cv.WND_PROP_VISIBLE)<1: return None
+            except Exception: pass
+            if key in (10,13) and failures==0:
                 selected=cap
                 cap=None
                 return indexes[pos],selected

@@ -1,6 +1,6 @@
 import math,unittest
 from dataclasses import dataclass,replace
-from motion_expression import Sample,Features,ExpressionReader,IntentFollower,targets,body_sample
+from motion_expression import Sample,Features,ExpressionReader,IntentFollower,targets,body_sample,expression_blocked
 from live_controls import Intent,Controller
 from live_plan import Planner
 from events import Event
@@ -64,3 +64,18 @@ class MotionExpressionTests(unittest.TestCase):
         b=body_sample(pose(.8,.1,.1),1.5,{})
         for x,y in zip((*a.left,*a.right),(*b.left,*b.right)):
             self.assertAlmostEqual(x,y)
+
+    def test_direct_hold_does_not_block_normal_conducting(self):
+        self.assertFalse(expression_blocked(1.,-1.))
+        self.assertTrue(expression_blocked(1.,1.1))
+        self.assertFalse(expression_blocked(1.2,1.1))
+        self.assertTrue(expression_blocked(1.2,1.1,('prepare',)))
+    def test_regular_motion_remains_usable(self):
+        r=ExpressionReader(); follower=IntentFollower(); v=Intent()
+        for i in range(100):
+            t=i*.03
+            y=.6*math.sin(t*math.pi*4)
+            features=r.update(t,Sample((-.9,.1),(.9,y)))
+            v=follower.update(t,v,features)
+        self.assertIsNotNone(features)
+        self.assertNotEqual(v.articulation,.5)

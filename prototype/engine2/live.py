@@ -18,7 +18,7 @@ from motion import MotionTracker,EndingGesture
 from composition import Director,weave_theme
 from session import Session
 from orchestration import orchestrate
-from motion_expression import ExpressionReader,IntentFollower,body_sample
+from motion_expression import ExpressionReader,IntentFollower,body_sample,expression_blocked
 from camera import scan,choose,open_camera
 
 # Preserve and reuse ONLY the motion probe and fallback from movato, not melo.
@@ -152,6 +152,7 @@ def main():
     cap=pose=None
     right,left=Strike(),Strike()
     hold_until=-1.
+    direct_hold_until=-1.
     retry_at=0.
     expression=ExpressionThrottle()
     melody_position=.5
@@ -188,6 +189,9 @@ def main():
                 now=time.monotonic()
                 if a.keyboard:
                     image=np.zeros((480,640,3),dtype=np.uint8)
+                    if not tracked:
+                        motion_reader.reset()
+                        follower.reset()
                     if controller.state not in ("ENDING","RELEASING"):
                         controller.update(now,True)
                 else:
@@ -215,11 +219,16 @@ def main():
                         ready=lm[15].y<sy-.05*scale and lm[16].y<sy-.05*scale
                         gate=lm[15].y<sy-.2*scale and abs(lm[15].x-lm[11].x)>.55*scale
                         for hand,detector,i in (("right",right,16),("left",left,15)):
-                            strength=detector.update(now,(lm[i].y-sy)/scale)
+                            # Use the torso-relative downward axis with a fixed legacy
+                            # sensitivity scale, independent of actual camera aspect.
+                            point=motion_sample.right if hand=='right' else motion_sample.left
+                            strength=detector.update(now,point[1]*(4/3))
                             if strength is not None:
                                 hits.append((hand,strength))
                         if hits:
                             hold_until=now+.23
+                        if any(hand=='left' or not (controller.mode=='conduct' or (controller.mode=='auto' and controller.conducting)) for hand,_ in hits):
+                            direct_hold_until=now+.10
                         if now>=hold_until:
                             spread=clamp((abs(lm[15].x-lm[16].x)/scale-.8)/2.5)
                             height=clamp(.5+(sy-(lm[15].y+lm[16].y)/2)/scale*.45)
@@ -244,9 +253,11 @@ def main():
                         controller.update(now,tracked,ready and not session.rearm_block,
                             spread if a.basic_expression else None,height if a.basic_expression else None,gate)
                         if not a.basic_expression and controller.state=='PERFORMING':
-                            # Exclude explicit hits, pinch melody and ending preparation from implicit mood.
-                            features=motion_reader.update(now,motion_sample,excluded=bool(gesture) or ending.armed or auto_melody or now<hold_until)
-                            controller.intent=follower.update(now,controller.intent,features)
+                            # Keep observing smooth trajectories through regular conducting.
+                            # Direct strokes briefly freeze intent, not the feature history.
+                            features=motion_reader.update(now,motion_sample,excluded=bool(gesture) or auto_melody)
+                            blocked=expression_blocked(now,direct_hold_until,gesture,auto_melody)
+                            controller.intent=follower.update(now,controller.intent,None if blocked else features)
                     image=cv2.flip(image,1)
                 now=time.monotonic()
                 session.tick(now,gesture)
@@ -363,6 +374,7 @@ def main():
                 if key==ord("x"):
                     session.cutoff(time.monotonic())
                 if key==ord("r"):
+                    direct_hold_until=hold_until=-1.
                     session.reset()
                     right,left=Strike(),Strike()
                     pinch_gate.reset()

@@ -136,3 +136,9 @@ class IntentFollower:
             if abs(value-old)>.025:
                 vals[name]=old+(value-old)*(1-math.exp(-dt/taus[name]))
         return replace(intent,**vals)
+
+
+def expression_blocked(now,direct_hold_until,gesture=(),melody=False):
+    """A short pause for direct input, not for ordinary conducting or a merely
+    armed ending posture. Ending transitions are handled by Session."""
+    return bool(gesture) or melody or now<direct_hold_until
