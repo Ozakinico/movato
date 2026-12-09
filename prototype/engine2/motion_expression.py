@@ -9,27 +9,27 @@ from live_controls import clamp
 
 @dataclass(frozen=True)
 class Sample:
-    left: tuple
-    right: tuple
+    left: tuple|None
+    right: tuple|None
     openness: float|None=None
 
 @dataclass(frozen=True)
 class Features:
-    spread: float
+    spread: float|None
     height: float
     speed: float
     sharpness: float
     activity: float
     openness: float|None
 
-def body_sample(lm,aspect,hands):
+def body_sample(lm,aspect,hands,allow_partial=False):
     """Shoulder-relative 2D coordinates; reject short/foreshortened baselines."""
     if not lm or len(lm)<17:
         return None
-    ids=(11,12,15,16)
-    if any(lm[i].visibility<.65 or not math.isfinite(lm[i].x) or not math.isfinite(lm[i].y) for i in ids):
-        return None
-    pts={i:(lm[i].x*aspect,lm[i].y) for i in ids}
+    valid=lambda i: lm[i].visibility>=.65 and math.isfinite(lm[i].x) and math.isfinite(lm[i].y)
+    if not all(valid(i) for i in (11,12)): return None
+    pts={i:(lm[i].x*aspect,lm[i].y) for i in (11,12,15,16) if valid(i)}
+    if not allow_partial and not all(i in pts for i in (15,16)): return None
     a,b=pts[11],pts[12]
     scale=math.dist(a,b)
     if scale<.08:
@@ -42,19 +42,26 @@ def body_sample(lm,aspect,hands):
     def project(p):
         x,y=p[0]-center[0],p[1]-center[1]
         return ((x*ux+y*uy)/scale,(x*vx+y*vy)/scale)
-    left,right=project(pts[15]),project(pts[16])
-    if max(abs(v) for p in (left,right) for v in p)>5:
-        return None
-    openness=sum(h.openness for h in hands.values())/2 if len(hands)==2 else None
+    def hand_point(i):
+        if i not in pts: return None
+        p=project(pts[i])
+        return p if max(map(abs,p))<=5 else None
+    left,right=hand_point(15),hand_point(16)
+    if left is None and right is None or (not allow_partial and (left is None or right is None)): return None
+    visible=[hands[n].openness for n,p in (('left',left),('right',right)) if p is not None and n in hands]
+    openness=sum(visible)/len(visible) if visible else None
     return Sample(left,right,openness)
 
 class ExpressionReader:
     """Independent fast/slow features. Dropouts and explicit strokes are excluded.
     A returning track needs fresh consecutive observations before changing intent.
     """
-    def __init__(self):
+    def __init__(self,sensitivity=1.):
+        if not .5<=sensitivity<=2: raise ValueError('sensitivity must be .5–2')
+        self.sensitivity=sensitivity
         self.reset()
     def reset(self):
+        self.mask=None
         self.filters=[Euro() for _ in range(4)]
         self.last=None
         self.velocity=None
@@ -69,7 +76,12 @@ class ExpressionReader:
             return None
         if self.last is not None and not .008<=now-self.last[0]<=.25:
             self.reset()
-        coords=tuple(f.update(now,x) for f,x in zip(self.filters,(*sample.left,*sample.right)))
+        mask=tuple(p is not None for p in (sample.left,sample.right))
+        if mask!=self.mask:
+            self.reset();self.mask=mask
+        points=[p for p in (sample.left,sample.right) if p is not None]
+        if not points: return None
+        coords=tuple(f.update(now,x*self.sensitivity) for f,x in zip(self.filters,(v for p in points for v in p)))
         if self.last is None:
             self.last=(now,coords)
             self.valid_since=now
@@ -78,13 +90,13 @@ class ExpressionReader:
         old=self.last[1]
         self.last=(now,coords)
         velocity=tuple((a-b)/dt for a,b in zip(coords,old))
-        magnitude=(math.hypot(*velocity[:2])+math.hypot(*velocity[2:]))/2
+        magnitude=sum(math.hypot(*velocity[i:i+2]) for i in range(0,len(velocity),2))/len(points)
         if magnitude>12:
             self.reset()
             return None
         sharp=0.
         if self.velocity is not None:
-            accel=math.sqrt(sum((a-b)**2 for a,b in zip(velocity,self.velocity))/2)/dt
+            accel=math.sqrt(sum((a-b)**2 for a,b in zip(velocity,self.velocity))/len(points))/dt
             # Normalize by speed so slow deliberate curves are not treated as accents.
             sharp=clamp((accel-2.)/(22.+8*magnitude))*clamp(magnitude/.5)
         self.velocity=velocity
@@ -93,8 +105,8 @@ class ExpressionReader:
         self.speed=blend(self.speed,magnitude,.30)
         self.sharpness=blend(self.sharpness,sharp,.55)
         self.activity=blend(self.activity,clamp((magnitude-.08)/1.8),.85)
-        spread=clamp((abs(coords[0]-coords[2])-.65)/2.2)
-        height=clamp(.5-(coords[1]+coords[3])*.25)
+        spread=clamp((abs(coords[0]-coords[2])-.65)/2.2) if len(points)==2 else None
+        height=clamp(.5-sum(coords[1::2])*.5/len(points))
         if now-self.valid_since<.22:
             return None
         self.features=Features(spread,height,self.speed,self.sharpness,self.activity,sample.openness)
@@ -106,13 +118,14 @@ def targets(features):
     speed=clamp(f.speed/2.4)
     openness=f.openness
     result={
-        "energy":clamp(.12+.48*f.spread+.40*speed),
         "register":f.height,
-        "density":clamp(.15+.68*f.activity+.17*f.spread),
+        "density":clamp(.15+.68*f.activity+.17*(f.spread if f.spread is not None else .5)),
         "flow":clamp(.75-.65*f.sharpness+.12*f.activity),
         "articulation":clamp(.18+.64*f.sharpness+.18*speed),
         "tension":clamp(.30+.46*f.sharpness+.18*speed),
     }
+    if f.spread is not None:
+        result['energy']=clamp(.12+.48*f.spread+.40*speed)
     if openness is not None:
         result["articulation"]=clamp(.72*result["articulation"]+.28*(1-openness))
         result["tension"]=clamp(result["tension"]+.12*(.5-openness))

@@ -22,6 +22,7 @@ from motion_expression import ExpressionReader,IntentFollower,body_sample,expres
 from camera import scan,choose,open_selected
 from camera_names import backend_name,ascii_name,title
 from transport import ConductorClock
+from colors import add_colors
 
 # Preserve and reuse ONLY the motion probe and fallback from movato, not melo.
 PHASE1=Path(__file__).resolve().parent.parent/"phase1"
@@ -102,6 +103,7 @@ def main():
     p.add_argument("--camera-scan",type=int,choices=range(1,17),default=6)
     p.add_argument("--fixed-phrase-tempo",action="store_true",help="disable live beat retiming for A/B comparison")
     p.add_argument("--basic-expression",action="store_true",help="compare old spread/height mapping")
+    p.add_argument("--motion-sensitivity",type=float,default=1.,help="personal range/strike sensitivity (.5–2)")
     p.add_argument("--motion",choices=("lite","full","heavy"),default="full")
     p.add_argument("--no-hands",action="store_true")
     p.add_argument("--camera-height",type=int,choices=(480,720,1080),default=720)
@@ -115,6 +117,7 @@ def main():
     p.add_argument("--rate",type=int,default=48000)
     p.add_argument("--log",type=Path,default=Path("auditions/live.json"))
     a=p.parse_args()
+    if not .5<=a.motion_sensitivity<=2.: p.error('motion sensitivity must be .5–2')
     if a.camera is not None and a.camera<0: p.error('camera index must be nonnegative')
     if a.list_cameras:
         import cv2
@@ -142,7 +145,7 @@ def main():
     hand_count=0
     from motion import PinchGate
     pinch_gate=PinchGate()
-    motion_reader=ExpressionReader()
+    motion_reader=ExpressionReader(a.motion_sensitivity)
     follower=IntentFollower()
     last_motion_state=None
     tracking_ok=False
@@ -209,7 +212,7 @@ def main():
                     motion_ms=(pose_ms,hand_ms)
                     hand_count=len(hands)
                     lm=lm_result.pose_landmarks.landmark if lm_result.pose_landmarks else None
-                    motion_sample=body_sample(lm,image.shape[1]/image.shape[0],hands)
+                    motion_sample=body_sample(lm,image.shape[1]/image.shape[0],hands,allow_partial=True)
                     tracked=motion_sample is not None
                     tracking_ok=tracked
                     ready=gate=False
@@ -219,27 +222,28 @@ def main():
                         sy=(lm[11].y+lm[12].y)/2
                         sx=(lm[11].x+lm[12].x)/2
                         # Mirror camera horizontal axis; chromatic pitch, explicit trigger.
-                        finger_x=hands["right"].index[0]/(image.shape[1]/image.shape[0]) if "right" in hands else lm[16].x
-                        auto_melody=pinch_gate.update(now,hands['right'].pinch if 'right' in hands else None) and a.direct_program is not None
+                        finger_x=hands["right"].index[0]/(image.shape[1]/image.shape[0]) if "right" in hands else lm[16].x if motion_sample.right is not None else sx
+                        auto_melody=pinch_gate.update(now,hands['right'].pinch if 'right' in hands else None) and a.direct_program is not None and motion_sample.right is not None
                         melody_position=clamp(.5+(sx-finger_x)/(3*scale))
-                        ready=lm[15].y<sy-.05*scale and lm[16].y<sy-.05*scale
-                        gate=lm[15].y<sy-.2*scale and abs(lm[15].x-lm[11].x)>.55*scale
+                        both_wrists=motion_sample.left is not None and motion_sample.right is not None
+                        ready=both_wrists and lm[15].y<sy-.05*scale and lm[16].y<sy-.05*scale
+                        gate=motion_sample.left is not None and lm[15].y<sy-.2*scale and abs(lm[15].x-lm[11].x)>.55*scale
                         for hand,detector,i in (("right",right,16),("left",left,15)):
                             # Use the torso-relative downward axis with a fixed legacy
                             # sensitivity scale, independent of actual camera aspect.
                             point=motion_sample.right if hand=='right' else motion_sample.left
-                            strength=detector.update(now,point[1]*(4/3))
+                            strength=detector.update(now,point[1]*(4/3)*a.motion_sensitivity) if point is not None else detector.update(now,0,False)
                             if strength is not None:
                                 hits.append((hand,strength))
                         if hits:
                             hold_until=now+.23
                         if any(hand=='left' or not (controller.mode=='conduct' or (controller.mode=='auto' and controller.conducting)) for hand,_ in hits):
                             direct_hold_until=now+.10
-                        if now>=hold_until:
+                        if both_wrists and now>=hold_until:
                             spread=clamp((abs(lm[15].x-lm[16].x)/scale-.8)/2.5)
                             height=clamp(.5+(sy-(lm[15].y+lm[16].y)/2)/scale*.45)
                         if controller.state in ("PERFORMING","ENDING"):
-                            both=len(hands)==2
+                            both=both_wrists and len(hands)==2
                             gesture=ending.update(now,both,abs(lm[15].x-lm[16].x)/scale,
                                 hands["left"].openness if both else 0.,hands["right"].openness if both else 0.,
                                 level=all(abs(lm[i].y-sy)<1.1*scale for i in (15,16)))
@@ -337,6 +341,7 @@ def main():
                         theme=director.recall(phrase.intent,phrase.seconds) if phrase.source=="fallback" else ()
                         notes=weave_theme(phrase.notes,theme,phrase.intent.profile,len(a.programs)) if theme else phrase.notes
                         if phrase.source=='fallback':
+                            notes=add_colors(notes,a.programs,phrase.intent,phrase.seconds)
                             notes=orchestrate(notes,a.programs,phrase.intent,theme=theme,context=planner.history,seconds=phrase.seconds)
                         played=plan_playing(notes,phrase.intent,patches)
                         if theme:

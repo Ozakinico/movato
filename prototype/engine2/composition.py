@@ -2,6 +2,7 @@
 No planned song duration or automatically triggered ending."""
 from dataclasses import dataclass,replace
 from events import Event
+from motif import choose_fragment
 
 MAJOR=(1.,-.28,.35,-.25,.65,.3,-.35,.85,-.25,.45,-.18,.35)
 MINOR=(1.,-.28,.35,.65,-.25,.35,-.35,.85,.45,-.25,.3,.1)
@@ -94,7 +95,7 @@ class Director:
                         key=round(n.start/.035)
                         if key not in by_onset or n.pitch>by_onset[key].pitch:
                             by_onset[key]=n
-                seq=sorted(by_onset.values(),key=lambda n:n.start)[:6]
+                seq=choose_fragment(by_onset.values(),60/intent.bpm)
                 if len(seq)>=3 and len({n.pitch for n in seq})>=3:
                     beat=60/intent.bpm
                     start=seq[0].start
