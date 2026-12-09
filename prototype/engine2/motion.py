@@ -15,8 +15,9 @@ class Hand:
     index: tuple
     openness: float
     pinch: float
+    palm_turn: float|None=None
 
-def describe(points,aspect=1.):
+def describe(points,aspect=1.,depths=None):
     if len(points)!=21:
         return None
     p=[(x*aspect,y) for x,y in points]
@@ -31,7 +32,16 @@ def describe(points,aspect=1.):
         if chain<.008:
             return None
         extensions.append(clamp((distance(p[m],p[t])/chain-.45)/.48))
-    return Hand(p[0],p[8],sum(extensions)/4,clamp(1-distance(p[4],p[8])/palm))
+    turn=None
+    if depths is not None and len(depths)==21 and all(math.isfinite(z) for z in depths):
+        # Relative palm normal, not absolute orientation or a handedness label.
+        a=(p[5][0]-p[0][0],p[5][1]-p[0][1],(depths[5]-depths[0])*aspect)
+        b=(p[17][0]-p[0][0],p[17][1]-p[0][1],(depths[17]-depths[0])*aspect)
+        cross=(a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0])
+        size=math.sqrt(sum(v*v for v in cross))
+        if size>palm*palm*.08:
+            turn=clamp(abs(cross[2])/size)
+    return Hand(p[0],p[8],sum(extensions)/4,clamp(1-distance(p[4],p[8])/palm),turn)
 
 def associate(wrists,hands,scale):
     if scale<=0:
@@ -160,13 +170,13 @@ class MotionTracker:
         if lm and all(lm[i].visibility>=.65 for i in (11,12)):
             scale=distance((lm[11].x*aspect,lm[11].y),(lm[12].x*aspect,lm[12].y))
             wrists={n:(lm[i].x*aspect,lm[i].y) for n,i in (("left",15),("right",16)) if lm[i].visibility>=.65}
-            detected=[describe([(p.x,p.y) for p in h.landmark],aspect) for h in (hr.multi_hand_landmarks or [])] if hr else []
+            detected=[describe([(p.x,p.y) for p in h.landmark],aspect,[p.z for p in h.landmark]) for h in (hr.multi_hand_landmarks or [])] if hr else []
             matched=associate(wrists,detected,scale)
         filtered={}
         for name,f in self.filters.items():
             if name in matched:
                 h=matched[name]
-                filtered[name]=Hand(h.wrist,h.index,f.update(now,h.openness),h.pinch)
+                filtered[name]=Hand(h.wrist,h.index,f.update(now,h.openness),h.pinch,h.palm_turn)
             else:
                 f.reset()
         return pose,hr,filtered,pose_ms,hand_ms

@@ -208,6 +208,7 @@ class Planner:
                 and abs(req.intent.tension-intent.tension)<=.40
                 and abs(req.intent.density-intent.density)<=.40
                 and abs(req.intent.flow-intent.flow)<=.40
+                and abs(req.intent.presence-intent.presence)<=.45
                 and req.intent.profile==intent.profile):
                 ratio=duration/req.seconds
                 chosen=Phrase("model",origin,duration,intent,tuple(

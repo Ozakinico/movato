@@ -127,7 +127,7 @@ def plan_playing(notes,intent,patches=None,*,approximate=True,fit=True):
 
 def expression_values(intent):
     # Expression is separate from note density and velocity. CC1 only for opt-in SFZ.
-    return round(28+91*intent.energy),round(58+66*intent.energy)
+    return round(28+91*intent.energy),max(0,min(127,round(58+66*intent.energy+12*(intent.presence-.5))))
 
 
 class ExpressionThrottle:

@@ -19,6 +19,7 @@ class Intent:
     tension: float=.5
     density: float=.5
     flow: float=.5
+    presence: float=.5
 
     @property
     def profile(self):

@@ -22,7 +22,9 @@ class TransportTests(unittest.TestCase):
         g=[i*.5 for i in range(20)]
         c.tap(1,g); c.tap(1.5,g)
         self.assertIsNone(c.tap(4,g))
-        self.assertIsNone(c.period)
+        # A gap clears the tap evidence, not the established musical clock.
+        self.assertAlmostEqual(c.period,.5)
+        self.assertEqual(c.assist.gaps,[])
     def test_planner_warp_preserves_past_direct(self):
         p=Planner();p.begin(10)
         p.take(10,Intent(120),lambda *_:[Event(.2,.1,60,0),Event(1.5,.2,64,0)])

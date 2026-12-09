@@ -407,7 +407,7 @@ def main():
                     f"Camera {a.camera if not a.keyboard else 'keyboard'} | {ascii_name(camera_device.name) if camera_device and camera_device.name else 'Name unavailable' if not a.keyboard else '-'}",
                     f"{image.shape[1]}x{image.shape[0]} | {'TRACKED' if tracking_ok else 'HOLD'}",
                     f"Motion {a.motion} | hands {hand_count}/2 | pose {motion_ms[0]:.0f}ms hand {motion_ms[1]:.0f}ms",
-                    f"Density {v.density:.2f} | flow {v.flow:.2f} | tension {v.tension:.2f} | articulation {v.articulation:.2f}",
+                    f"Density {v.density:.2f} | flow {v.flow:.2f} | tension {v.tension:.2f} | articulation {v.articulation:.2f} | presence {v.presence:.2f}",
                     f"Calibration: move comfortably (K) | sensitivity {a.motion_sensitivity:.2f}" if calibration.active else f"Sensitivity {a.motion_sensitivity:.2f} | K calibrate in standby",
                     f"Form {director.state} | bars {director.bars:.1f} | theme {director.theme is not None} | E prepare X release",
                     "A arm | SPACE kick/count | S snare/left cue | C roles | R reset | Q quit" if a.keyboard else

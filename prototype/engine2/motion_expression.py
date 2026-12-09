@@ -12,6 +12,9 @@ class Sample:
     left: tuple|None
     right: tuple|None
     openness: float|None=None
+    reach: float|None=None
+    extension: float|None=None
+    palm_turn: float|None=None
 
 @dataclass(frozen=True)
 class Features:
@@ -21,6 +24,9 @@ class Features:
     sharpness: float
     activity: float
     openness: float|None
+    reach: float|None=None
+    extension: float|None=None
+    palm_turn: float|None=None
 
 def body_sample(lm,aspect,hands,allow_partial=False):
     """Shoulder-relative 2D coordinates; reject short/foreshortened baselines."""
@@ -50,7 +56,24 @@ def body_sample(lm,aspect,hands,allow_partial=False):
     if left is None and right is None or (not allow_partial and (left is None or right is None)): return None
     visible=[hands[n].openness for n,p in (('left',left),('right',right)) if p is not None and n in hands]
     openness=sum(visible)/len(visible) if visible else None
-    return Sample(left,right,openness)
+    # Depth is only a relative monocular cue: use shoulder-relative z,
+    # never metric distance or a standalone gesture trigger.
+    reaches=[];extensions=[]
+    for i,j,k,p in ((11,13,15,left),(12,14,16,right)):
+        if p is None: continue
+        z0,z1=getattr(lm[i],"z",None),getattr(lm[k],"z",None)
+        if z0 is not None and z1 is not None and math.isfinite(z0) and math.isfinite(z1):
+            value=(z0-z1)*aspect/scale
+            if abs(value)<=4: reaches.append(clamp(.5+value*.3))
+        if valid(j):
+            sh=pts[i];el=(lm[j].x*aspect,lm[j].y);wr=pts[k]
+            length=math.dist(sh,el)+math.dist(el,wr)
+            if length>.1*scale:
+                extensions.append(clamp(math.dist(sh,wr)/length))
+    turns=[h.palm_turn for n,h in hands.items() if getattr(h,'palm_turn',None) is not None
+           and ((n=='left' and left is not None) or (n=='right' and right is not None))]
+    avg=lambda v: sum(v)/len(v) if v else None
+    return Sample(left,right,openness,avg(reaches),avg(extensions),avg(turns))
 
 class ExpressionReader:
     """Independent fast/slow features. Dropouts and explicit strokes are excluded.
@@ -70,6 +93,7 @@ class ExpressionReader:
         self.activity=0.
         self.valid_since=None
         self.features=None
+        self.extra={}
     def update(self,now,sample,excluded=False):
         if sample is None or excluded:
             self.reset()
@@ -109,7 +133,13 @@ class ExpressionReader:
         height=clamp(.5-sum(coords[1::2])*.5/len(points))
         if now-self.valid_since<.22:
             return None
-        self.features=Features(spread,height,self.speed,self.sharpness,self.activity,sample.openness)
+        # Each optional cue is smoothed independently; missing data is unknown.
+        for name in ('reach','extension','palm_turn'):
+            value=getattr(sample,name)
+            if value is None: self.extra.pop(name,None)
+            else: self.extra[name]=blend(self.extra.get(name,value),value,.60)
+        self.features=Features(spread,height,self.speed,self.sharpness,self.activity,sample.openness,
+            self.extra.get('reach'),self.extra.get('extension'),self.extra.get('palm_turn'))
         return self.features
 
 def targets(features):
@@ -126,6 +156,12 @@ def targets(features):
     }
     if f.spread is not None:
         result['energy']=clamp(.12+.48*f.spread+.40*speed)
+    if f.reach is not None:
+        result['presence']=clamp(f.reach)
+    if f.extension is not None and f.spread is not None:
+        result['energy']=clamp(result['energy']+.12*(f.extension-.5))
+    if f.palm_turn is not None:
+        result['articulation']=clamp(result['articulation']+.16*(.5-f.palm_turn))
     if openness is not None:
         result["articulation"]=clamp(.72*result["articulation"]+.28*(1-openness))
         result["tension"]=clamp(result["tension"]+.12*(.5-openness))
@@ -142,7 +178,7 @@ class IntentFollower:
             return intent
         dt=.033 if self.last is None else min(.15,max(0.,now-self.last))
         self.last=now
-        taus={"energy":.32,"register":.30,"density":.65,"flow":.55,"articulation":.40,"tension":.95}
+        taus={"energy":.32,"register":.30,"density":.65,"flow":.55,"articulation":.40,"tension":.95,"presence":.75}
         vals={}
         for name,value in targets(features).items():
             old=getattr(intent,name)
