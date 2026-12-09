@@ -18,6 +18,8 @@ from motion import MotionTracker,EndingGesture
 from composition import Director,weave_theme
 from session import Session
 from orchestration import orchestrate
+from motion_expression import ExpressionReader,IntentFollower,body_sample
+from camera import scan,choose,open_camera
 
 # Preserve and reuse ONLY the motion probe and fallback from movato, not melo.
 PHASE1=Path(__file__).resolve().parent.parent/"phase1"
@@ -54,12 +56,15 @@ class Fallback:
         scale=60/intent.bpm
         roles=dict(zip(("melody","bass","harmony"),self.programs))
         for i in range(bars):
-            bar=self.engine.generate(Expression(intent.energy,intent.register,intent.swing))
+            bar=self.engine.generate(Expression(.5*intent.energy+.5*intent.density,intent.register,intent.swing))
             for n in bar.notes:
                 if n.role not in roles:
                     continue
-                result.append(Event((i*4+n.beat+n.offset)*scale,n.duration*scale,
-                    n.pitch,roles[n.role],max(1,min(127,round(n.velocity*94)))))
+                duration=n.duration*scale
+                if n.role!='harmony': duration*=.82+.18*intent.flow
+                velocity=n.velocity*94*(.8+.4*intent.energy)
+                result.append(Event((i*4+n.beat+n.offset)*scale,duration,
+                    n.pitch,roles[n.role],max(1,min(127,round(velocity)))))
         return result
 
 
@@ -69,7 +74,7 @@ def generate(model,req,seed,programs):
     raw=model.generate(req.seconds,seed,profile=req.intent.profile,bpm=req.intent.bpm,
         programs=programs,locked=req.theme,tonal=req.tonal,history=req.history,history_seconds=req.history_seconds,
         register=req.intent.register,articulation=req.intent.articulation,
-        tension=req.intent.tension,max_events=160)
+        tension=req.intent.tension,density=req.intent.density,flow=req.intent.flow,max_events=160)
     # Internal motif anchors remain intact through shaping. They are not human locks.
     arranged=weave_theme(raw,req.theme,req.intent.profile,len(programs)) if req.theme else arrange(raw,(),req.intent.profile,max_programs=len(programs))
     arranged=orchestrate(arranged,programs,req.intent,theme=req.theme,context=req.history,seconds=req.seconds)
@@ -90,7 +95,10 @@ def main():
     p.add_argument("--offline",action="store_true")
     p.add_argument("--fallback-only",action="store_true")
     p.add_argument("--keyboard",action="store_true")
-    p.add_argument("--camera",type=int,default=0)
+    p.add_argument("--camera",type=int,default=None,help="camera index; if omitted, choose using preview")
+    p.add_argument("--list-cameras",action="store_true")
+    p.add_argument("--camera-scan",type=int,choices=range(1,17),default=6)
+    p.add_argument("--basic-expression",action="store_true",help="compare old spread/height mapping")
     p.add_argument("--motion",choices=("lite","full","heavy"),default="full")
     p.add_argument("--no-hands",action="store_true")
     p.add_argument("--camera-height",type=int,choices=(480,720,1080),default=720)
@@ -104,6 +112,13 @@ def main():
     p.add_argument("--rate",type=int,default=48000)
     p.add_argument("--log",type=Path,default=Path("auditions/live.json"))
     a=p.parse_args()
+    if a.camera is not None and a.camera<0: p.error('camera index must be nonnegative')
+    if a.list_cameras:
+        import cv2
+        devices=scan(cv2,a.camera_scan)
+        for dev in devices: print(f'Camera {dev.index}: {dev.width}x{dev.height}')
+        if not devices: print('No readable camera; check OS permissions or --camera-scan')
+        return
     if (a.soundfont is not None and not a.soundfont.is_file()) or not (a.soundfont or a.bank) or not 43<=a.bpm<=210:
         p.error("licensed SF2 and/or SFZ bank and BPM 43–210 required")
     try:
@@ -123,15 +138,16 @@ def main():
     hand_count=0
     from motion import PinchGate
     pinch_gate=PinchGate()
+    motion_reader=ExpressionReader()
+    follower=IntentFollower()
+    last_motion_state=None
+    tracking_ok=False
     fallback=Fallback(a.seed,a.programs)
     worker=ThreadPoolExecutor(max_workers=1)
     model=None
     loading=None
     future=None
     pending_req=None
-    if not a.fallback_only:
-        from models import Anticipatory
-        loading=worker.submit(Anticipatory,a.device,None,a.offline)
     log=[]
     cap=pose=None
     right,left=Strike(),Strike()
@@ -146,20 +162,29 @@ def main():
     try:
         if not a.keyboard:
             import mediapipe as mp
-            cap=cv2.VideoCapture(a.camera)
-            if not cap.isOpened():
-                raise RuntimeError("Cannot open camera; check camera permission")
-            cap.set(cv2.CAP_PROP_FRAME_WIDTH,{480:640,720:1280,1080:1920}[a.camera_height])
-            cap.set(cv2.CAP_PROP_FRAME_HEIGHT,a.camera_height)
+            if a.camera is None:
+                selected=choose(cv2,scan(cv2,a.camera_scan),a.camera_height)
+                if selected is None: return
+                a.camera,cap=selected
+            else:
+                cap,_=open_camera(cv2,a.camera,a.camera_height)
             pose=MotionTracker(mp,a.motion,not a.no_hands)
+        if not a.fallback_only:
+            from models import Anticipatory
+            loading=worker.submit(Anticipatory,a.device,None,a.offline)
         with LiveAudio(a.soundfont,audio_programs,a.rate,a.block,quality=a.quality,patches=patches,sfizz_lib=a.sfizz_lib,max_sfz=a.max_sfz) as audio:
-            log.append({"audio_quality":a.quality,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
+            log.append({"camera":a.camera,"motion":a.motion,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
             session=Session(controller,planner,director,expression,ending,audio,patches,log.append)
             while True:
                 hits=[]
                 gesture=()
                 ready=False
                 auto_melody=False
+                motion_sample=None
+                if controller.state!=last_motion_state:
+                    motion_reader.reset()
+                    follower.reset()
+                    last_motion_state=controller.state
                 now=time.monotonic()
                 if a.keyboard:
                     image=np.zeros((480,640,3),dtype=np.uint8)
@@ -174,7 +199,9 @@ def main():
                     motion_ms=(pose_ms,hand_ms)
                     hand_count=len(hands)
                     lm=lm_result.pose_landmarks.landmark if lm_result.pose_landmarks else None
-                    tracked=bool(lm and all(lm[i].visibility>=.65 for i in (11,12,15,16)))
+                    motion_sample=body_sample(lm,image.shape[1]/image.shape[0],hands)
+                    tracked=motion_sample is not None
+                    tracking_ok=tracked
                     ready=gate=False
                     spread,height=controller.intent.energy,controller.intent.register
                     if tracked:
@@ -201,7 +228,7 @@ def main():
                             gesture=ending.update(now,both,abs(lm[15].x-lm[16].x)/scale,
                                 hands["left"].openness if both else 0.,hands["right"].openness if both else 0.,
                                 level=all(abs(lm[i].y-sy)<1.1*scale for i in (15,16)))
-                        if controller.state=="PERFORMING" and gate and "right" in hands and not hits:
+                        if a.basic_expression and controller.state=="PERFORMING" and gate and "right" in hands and not hits:
                             v=controller.intent
                             controller.intent=replace(v,articulation=.9*v.articulation+.1*(1-hands["right"].openness))
                         pose.draw(image,lm_result,hand_result)
@@ -214,7 +241,12 @@ def main():
                     if session.rearm_block and tracked and not ready:
                         session.rearm_block=False
                     if controller.state not in ("ENDING","RELEASING"):
-                        controller.update(now,tracked,ready and not session.rearm_block,spread,height,gate)
+                        controller.update(now,tracked,ready and not session.rearm_block,
+                            spread if a.basic_expression else None,height if a.basic_expression else None,gate)
+                        if not a.basic_expression and controller.state=='PERFORMING':
+                            # Exclude explicit hits, pinch melody and ending preparation from implicit mood.
+                            features=motion_reader.update(now,motion_sample,excluded=bool(gesture) or ending.armed or auto_melody or now<hold_until)
+                            controller.intent=follower.update(now,controller.intent,features)
                     image=cv2.flip(image,1)
                 now=time.monotonic()
                 session.tick(now,gesture)
@@ -311,11 +343,13 @@ def main():
                     f"Model {model_status} | AI {planner.model_phrases} | fallback {planner.fallback_phrases}",
                     f"Playing {planner.active_at(now).source if planner.active_at(now) else '-'} | flags {audio.flags} | late {audio.scheduler.late}",
                     f"Audio {a.quality} | callback {100*audio.callback_load:.0f}% | peak {audio.synth.peak:.2f}",
+                    f"Camera {a.camera if not a.keyboard else 'keyboard'} | {image.shape[1]}x{image.shape[0]} | {'TRACKED' if tracking_ok else 'HOLD'}",
                     f"Motion {a.motion} | hands {hand_count}/2 | pose {motion_ms[0]:.0f}ms hand {motion_ms[1]:.0f}ms",
+                    f"Density {v.density:.2f} | flow {v.flow:.2f} | tension {v.tension:.2f} | articulation {v.articulation:.2f}",
                     f"Form {director.state} | bars {director.bars:.1f} | theme {director.theme is not None} | E prepare X release",
                     "A arm | SPACE kick/count | S snare/left cue | C roles | R reset | Q quit" if a.keyboard else
                     "Raise hands; 4 right taps OR left downbeat | C roles | R reset | Q quit"]
-                cv2.rectangle(image,(0,0),(image.shape[1],230),(22,22,22),-1)
+                cv2.rectangle(image,(0,0),(image.shape[1],280),(22,22,22),-1)
                 for i,line in enumerate(lines):
                     cv2.putText(image,line,(8,20+25*i),cv2.FONT_HERSHEY_SIMPLEX,.45,(238,238,238),1,cv2.LINE_AA)
                 cv2.imshow("movato / integrated live",image)
@@ -332,6 +366,8 @@ def main():
                     session.reset()
                     right,left=Strike(),Strike()
                     pinch_gate.reset()
+                    motion_reader.reset()
+                    follower.reset()
                 if key==ord("c"):
                     controller.set_mode({"auto":"conduct","conduct":"drums","drums":"auto","melody":"auto"}[controller.mode])
                 if key==ord("m") and a.direct_program is not None:
@@ -360,6 +396,10 @@ def main():
                     controller.intent=replace(v,articulation=clamp(v.articulation+(.1 if key==ord("o") else -.1)))
                 if key==ord("g"):
                     controller.intent=replace(v,swing=.15 if v.swing==0 else 0.)
+                if key in (ord('d'),ord('f')):
+                    controller.intent=replace(v,density=clamp(v.density+(.1 if key==ord('d') else -.1)))
+                if key in (ord('b'),ord('n')):
+                    controller.intent=replace(v,flow=clamp(v.flow+(.1 if key==ord('b') else -.1)))
                 if key in (ord("+"),ord("="),ord("-")):
                     controller.intent=replace(v,bpm=clamp(v.bpm+(4 if key!=ord("-") else -4),43.,210.))
     finally:

@@ -186,6 +186,8 @@ class Planner:
                 and .7<=intent.bpm/req.intent.bpm<=1.43
                 and abs(req.intent.articulation-intent.articulation)<=.40
                 and abs(req.intent.tension-intent.tension)<=.40
+                and abs(req.intent.density-intent.density)<=.40
+                and abs(req.intent.flow-intent.flow)<=.40
                 and req.intent.profile==intent.profile):
                 ratio=duration/req.seconds
                 chosen=Phrase("model",origin,duration,intent,tuple(

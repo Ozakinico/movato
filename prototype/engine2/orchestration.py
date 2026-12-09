@@ -38,7 +38,7 @@ def orchestrate(notes,programs,intent,*,theme=(),context=(),seconds=None):
         previous[n.program]=n.pitch
     limits={"lead":1,"bass":1,"harmony":3,"color":1}
     priority={"lead":0,"bass":1,"harmony":2,"color":3}
-    cap=5 if intent.energy<.32 else 6 if intent.energy<.72 else 8
+    cap=max(3,min(8,round(4+4*intent.density)))
     # Protect the strongest foreground at an identical onset, but allow intentional rests.
     for n in sorted((n for n in notes if not n.locked and n.program in programs),
                     key=lambda n:(priority[voice_role(n.program,programs)],n.start,-n.velocity,-n.pitch)):
@@ -52,7 +52,7 @@ def orchestrate(notes,programs,intent,*,theme=(),context=(),seconds=None):
         if peak_during(n,selected)>=cap: continue
         if role=="color":
             # Decorative colors leave room at low energy. No fixed rhythmic pattern.
-            if intent.energy<.32 and any(x.program==programs[0] and min(n.end,x.end)>max(n.start,x.start) for x in selected):
+            if (intent.energy<.32 or intent.density<.28) and any(x.program==programs[0] and min(n.end,x.end)>max(n.start,x.start) for x in selected):
                 continue
         lead=[x for x in selected if x.program==programs[0] and min(n.end,x.end)>max(n.start,x.start)]
         target=previous.get(n.program,n.pitch)

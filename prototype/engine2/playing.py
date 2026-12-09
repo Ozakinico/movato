@@ -43,7 +43,7 @@ def choose_style(note,previous,next_note,intent,available):
             preferred=("marcato","staccato","tenuto","sustain","normal")
         elif length>=1.8 and f=="strings" and intent.tension>.80:
             preferred=("tremolo","sustain","tenuto","normal")
-        elif (connected or arriving) and intent.articulation<.58:
+        elif (connected or arriving) and intent.articulation<.58 and intent.flow>=.4:
             preferred=("legato","sustain","tenuto","normal")
         else:
             preferred=("sustain","tenuto","normal","legato")

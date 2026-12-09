@@ -91,3 +91,9 @@ Sessionによる終了・取消・再開の状態遷移、次小節の先読み�
 python audition_form.py --bars 16 --seed 42 --ensemble orchestral --output auditions/form16 --soundfont /path/to/gm.sf2
 ```
 SoundFont指定なしでMIDI/JSONのみ。これは補助生成の長期構成確認で、学習済みモデルの音楽品質とは区別する。
+
+## カメラ選択・Motion Expression
+
+`python live.py --list-cameras` は音源なしで、読み取り可能なカメラ番号と取得解像度を表示する。通常起動では --camera を省略するとプレビュー選択画面（N/P切替、Enter決定、Esc取消）が表示される。--camera 0 等で直接指定できる。--camera-scan で探索する番号の範囲を変えられる。OS/バックエンドによって番号が変わり、機器名や永続IDの取得は未対応。演奏中のカメラ変更は行わない。
+
+新しいMotion Expressionは肩の位置・幅・傾きを基準に手の相対軌跡を読み取り、速度、動きの活発さ、鋭さ、開き、位置を別々の指標にする。energy/register/density/flow/articulation/tensionへ時間平滑化して反映。BPMは指揮・カウントのまま、swingも明示指定のまま。打撃・旋律ピンチ・終結準備・追跡欠落時は推定を保留し、再認識後も短時間待つ。--basic-expressionで旧マッピングと比較可能。D/F密度、B/N滑らかさをデバッグ調整。実機ではジェスチャー閾値やフィルタ、音楽的な印象との対応を評価する。カメラ映像を保存しない。

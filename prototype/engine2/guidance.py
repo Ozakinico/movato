@@ -17,7 +17,7 @@ def profile_spec(profile):
 
 
 class SamplingGuidance:
-    def __init__(self, profile, bpm, allowed_programs=None, pitch_mask=None, *, register=None, articulation=None, tension=None, origin=0., tonal=None):
+    def __init__(self, profile, bpm, allowed_programs=None, pitch_mask=None, *, register=None, articulation=None, tension=None, origin=0., tonal=None, density=None, flow=None):
         if not math.isfinite(bpm) or bpm<=0:
             raise ValueError("invalid guide tempo")
         self.spec=profile_spec(profile)
@@ -25,10 +25,12 @@ class SamplingGuidance:
         self.register=register
         self.articulation=articulation
         self.tension=tension
+        self.density=density
+        self.flow=flow
         if tonal is not None and (len(tonal)!=2 or type(tonal[0]) is not int or not 0<=tonal[0]<=11 or tonal[1] not in ('major','minor')):
             raise ValueError('invalid tonal prior')
         self.tonal=tonal
-        for value in (register,articulation,tension):
+        for value in (register,articulation,tension,density,flow):
             if value is not None and (not math.isfinite(value) or not 0<=value<=1):
                 raise ValueError('continuous controls must be 0–1')
         self.bpm=bpm
@@ -57,6 +59,12 @@ class SamplingGuidance:
                           if NOTE_OFFSET<=n<REST),default=-1)
                 count=sum(t==last and NOTE_OFFSET<=n<REST for t,d,n in zip(history[::3],history[1::3],history[2::3]))
                 rel=last-offset-TIME_OFFSET
+                if self.density is not None and 0<=rel<MAX_TIME:
+                    # Soft near-onset preference: low density favors spacing, high density
+                    # permits close attacks without forcing grid placement.
+                    delta=torch.arange(MAX_TIME,device=logits.device)-rel
+                    near=(delta>=0)&(delta<max(1,round(TIME_RESOLUTION*60/self.bpm*.45)))
+                    logits[TIME_OFFSET:TIME_OFFSET+MAX_TIME]+=near.to(logits.dtype)*(.5*(self.density-.5))
                 if count>=self.spec["onsets"] and 0<=rel<MAX_TIME-1:
                     logits[TIME_OFFSET+rel]=-math.inf
         elif slot==1 and self.spec:
@@ -66,6 +74,8 @@ class SamplingGuidance:
                 target=self.spec["duration"]*(108/self.bpm)
                 if self.articulation is not None:
                     target*=1.5-.9*self.articulation
+                if self.flow is not None:
+                    target*=.75+.50*self.flow
                 self.cache[key]=-torch.abs(torch.log((sec+.025)/(target+.025)))*self.spec["duration_strength"]
             logits[DUR_OFFSET:DUR_OFFSET+MAX_DUR]+=self.cache[key]
         elif slot==2 and (self.spec or self.allowed is not None or self.programs is not None):

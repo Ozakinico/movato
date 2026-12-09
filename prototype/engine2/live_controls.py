@@ -1,5 +1,5 @@
 """Hardware-independent gesture interpretation. Phase 1/4 experimental mappings."""
-from dataclasses import dataclass
+from dataclasses import dataclass,replace
 from statistics import median
 import math
 
@@ -16,6 +16,8 @@ class Intent:
     swing: float=0.
     articulation: float=.5
     tension: float=.5
+    density: float=.5
+    flow: float=.5
 
     @property
     def profile(self):
@@ -93,8 +95,8 @@ class Controller:
             alpha=1-math.exp(-dt/.32)
             self.last_motion=now
             v=self.intent
-            self.intent=Intent(v.bpm,v.energy+(clamp(spread)-v.energy)*alpha if spread is not None else v.energy,
-                v.register+(clamp(height)-v.register)*alpha if height is not None else v.register,v.swing,v.articulation,v.tension)
+            self.intent=replace(v,energy=v.energy+(clamp(spread)-v.energy)*alpha if spread is not None else v.energy,
+                register=v.register+(clamp(height)-v.register)*alpha if height is not None else v.register)
 
     def cue(self,now,hand="right"):
         if self.state not in ("ARMED","COUNT_IN"):
@@ -118,7 +120,7 @@ class Controller:
             period=median(gaps)
             if max(abs(g-period) for g in gaps)<=.18*period:
                 v=self.intent
-                self.intent=Intent(60/period,v.energy,v.register,v.swing,v.articulation,v.tension)
+                self.intent=replace(v,bpm=60/period)
                 self.deadline=now+period
                 self.state="SCHEDULED"
                 return True
@@ -154,6 +156,6 @@ class Controller:
                     target=clamp(60/period,43.,210.)
                     # Continuous bounded follow-up; phrase planner applies at next boundary.
                     step=clamp(target-v.bpm,-12.,12.)
-                    self.intent=Intent(v.bpm+step*.6,v.energy,v.register,v.swing,v.articulation,v.tension)
+                    self.intent=replace(v,bpm=v.bpm+step*.6)
             return "beat"
         return "kick" if hand=="right" else "snare"
