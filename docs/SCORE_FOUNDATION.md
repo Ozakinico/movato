@@ -23,3 +23,6 @@ Score, Meter, TempoMap, Voice, Symbol。拍位置、強弱の階層、音価・�
 
 ## 声部進行・グルーヴ・編曲（初期）
 `score_voiceleading.py`: 実際の主旋律を考慮した3声の経路探索、完全三和音、声部交差回避、平行5/8度と導音解決の評価。`score_groove.py`: 楽譜を書き換えず共通スウィング写像、役割別の小さな発音偏差、アクセント、CC11。クリックは元の拍を保持。`score_arrangement.py`: 同一主旋律のまま、楽節の表現強度と推進力に応じた持続/分散/パルス、主旋律受け渡し、条件付き対旋律・色彩。これは対位法・全楽器の奏法を完成させたものではない。発音・音色・聴感は試聴で確認。
+
+## v2 試聴セットとAI・身体表現の試験接続
+`python audition_score_v2.py --bars 12 --seed 42 --soundfont ~/movato-sounds/generaluser.sf2 --output auditions/score-v2` で melody/harmony/groove/ensemble を出力。同一楽譜の主旋律を全段階で保持（編成では楽器受け渡し）。--stage で単独出力、baselineで旧Score。--curve steady/gentle/expansive/rhythmic は評価用入力。--novelty, --tension, --drive, --depth, --swing, --push で独立比較。--ai は実Anticipatoryを小節窓で推論し、音程遷移の弱い提案priorを合同探索へ渡す。AIによる旋律選択の変化を比較記録するが、モデルの生成物や楽曲構成を丸ごと採用しない。--controls は既存--record JSONのPERFORMING制御軌跡を指定小節数へ正規化し、各小節の密度/flow/強弱/緊張に反映する。テンポ固定、直接入力再演奏・サンプル同期なし。ライブ標準は旧版のまま、次に低遅延先読み/記憶の実機検証が必要。

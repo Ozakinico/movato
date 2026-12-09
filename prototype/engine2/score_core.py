@@ -156,6 +156,15 @@ def render_score(score,*,expressive=True):
     # program can still use independent MIDI channels.
     return {v.name:render_voice(score,v,expressive=expressive) for v in score.voices}
 
+def ordinary_value(meter,start,duration):
+    if duration not in VALUES or start<0 or start+duration>meter.ticks:return False
+    if duration==meter.ticks:return start==0
+    if duration>=PPQ and start%PPQ:return False
+    if duration>=2*PPQ and meter.numerator==4 and start not in (0,2*PPQ):return False
+    if duration in (480,720) and start%480:return False
+    return not any(meter.weight(t)>meter.weight(start)
+        for t in range(((start//PPQ)+1)*PPQ,start+duration,PPQ))
+
 def split_value(start,duration,meter):
     """Split a tick span into legal written values without crossing bars.
     This is a notation utility, not a generator of syncopation."""
@@ -163,7 +172,7 @@ def split_value(start,duration,meter):
     out=[];end=start+duration
     while start<end:
         limit=min(end,((start//meter.ticks)+1)*meter.ticks)
-        d=max(x for x in VALUES if x<=limit-start)
+        d=max(x for x in VALUES if x<=limit-start and ordinary_value(meter,start%meter.ticks,x))
         out.append((start,d));start+=d
     return tuple(out)
 

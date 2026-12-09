@@ -18,8 +18,9 @@ class MusicalIntent:
     tension:float=.45
     depth:float=.55
     drive:float=.45
+    energy:float=.50
     def __post_init__(self):
-        if any(not math.isfinite(x) or not 0<=x<=1 for x in (self.novelty,self.tension,self.depth,self.drive)):
+        if any(not math.isfinite(x) or not 0<=x<=1 for x in (self.novelty,self.tension,self.depth,self.drive,self.energy)):
             raise ValueError('expression must be 0–1')
 
 @dataclass(frozen=True)
@@ -28,15 +29,18 @@ class HarmonicSpan:
     end:int
     chord:object
 
-def related_patterns(bars,meter,intent,boundaries,seed):
-    c=RhythmComposer(seed,meter);p=intent.rhythm
+def related_patterns(bars,meter,intent,boundaries,seed,bar_intents=None):
+    c=RhythmComposer(seed,meter)
     ends={b for b,_ in boundaries};patterns=[];memory=None
+    original_density=None
     for bar in range(bars):
-        if memory is None:memory=c.candidate(p)
+        local=bar_intents[bar] if bar_intents is not None else intent
+        p=local.rhythm
+        if memory is None:memory=c.candidate(p);original_density=p.density
         pos=bar-max((b+1 for b in ends if b<bar),default=0)
         if bar in ends:
             s=c.candidate(p,True,reference=memory)
-        elif pos==0 or pos==2 and intent.novelty<.65:
+        elif (pos==0 or pos==2 and local.novelty<.65) and abs(p.density-original_density)<.28:
             s=memory
         else:
             s=c.candidate(p,reference=memory)
@@ -44,7 +48,7 @@ def related_patterns(bars,meter,intent,boundaries,seed):
         patterns.append(s)
     return tuple(patterns)
 
-def harmony_variants(key,meter,patterns,boundaries,seed,intent):
+def harmony_variants(key,meter,patterns,boundaries,seed,intent,bar_intents=None):
     """Keep harmonic rhythm explicit. Split only at an existing written boundary
     (no accidental cutting of a melody note); cadence measures stay intact."""
     rng=random.Random(seed^0x83B5)
@@ -59,7 +63,8 @@ def harmony_variants(key,meter,patterns,boundaries,seed,intent):
             pivot=(2 if meter.numerator>=3 else 1)*PPQ
             can=(i not in ends and i+1 not in ends and i+1<len(base) and
                 any(s.offset==pivot for s in pat))
-            if can and rng.random()<.22+.48*intent.tension:
+            local=bar_intents[i] if bar_intents is not None else intent
+            if can and rng.random()<.22+.48*local.tension:
                 following=base[i+1]
                 opts=[chord(key,d) for d in (1,2,4,5,6) if d!=ch.degree]
                 # Approach the next chord by function or common tones, not
@@ -75,7 +80,7 @@ def harmony_variants(key,meter,patterns,boundaries,seed,intent):
 def at(spans,tick):
     return next(s for s in spans if s.start<=tick<s.end)
 
-def line_search(key,meter,patterns,spans,boundaries,intent,seed,neural=None,previous=None):
+def line_search(key,meter,patterns,spans,boundaries,intent,seed,neural=None,previous=None,bar_intents=None):
     attacks=attacks_for(patterns,meter,boundaries)
     rng=random.Random(seed);center=68+rng.choice((-2,0,2))
     if previous is not None:center=round(.72*center+.28*previous)
@@ -87,6 +92,7 @@ def line_search(key,meter,patterns,spans,boundaries,intent,seed,neural=None,prev
     ends={b:c for b,c in boundaries}
     states=[(0.,(),False,0,())]
     for i,a in enumerate(attacks):
+        local=bar_intents[a.bar] if bar_intents is not None else intent
         t=starts[i];span=at(spans,t);ch=span.chord
         structural=a.structural or t==span.start
         allowed=set(ch.pitches)
@@ -122,7 +128,7 @@ def line_search(key,meter,patterns,spans,boundaries,intent,seed,neural=None,prev
                     if at(spans,starts[i-1])!=span or at(spans,starts[i+1])!=span:continue
                 if pending and (nc or not 0<ad<=2):continue
                 if seq and len(seq)>=3 and q==seq[-1]==seq[-2]==seq[-3]:continue
-                pen=expectation_cost(prior[q],intent.novelty,structural,bool(a.cadence))
+                pen=expectation_cost(prior[q],local.novelty,structural,bool(a.cadence))
                 pen+=.10*abs(q-target)+.09*ad
                 if ad>=5:pen+=.55
                 if seq and abs(old_step)>=5 and (d*old_step>=0 or ad>3):pen+=.8
@@ -142,15 +148,18 @@ def line_search(key,meter,patterns,spans,boundaries,intent,seed,neural=None,prev
     best=min((x for x in states if not x[2]),key=rank,default=None)
     return (rank(best),best[1],best[4]) if best else None
 
-def compose_expectant(bars,bpm,seed,meter,intent,key=Key(),program=0,*,model_notes=(),previous=None,closing=True):
+def compose_expectant(bars,bpm,seed,meter,intent,key=Key(),program=0,*,model_notes=(),previous=None,closing=True,bar_intents=None):
     if not 2<=bars<=64:raise ValueError('expectant study needs 2–64 measures')
+    if bar_intents is not None:
+        bar_intents=tuple(bar_intents)
+        if len(bar_intents)!=bars:raise ValueError('one expression intent per measure required')
     boundaries=phrase_boundaries(bars)
     if not closing:boundaries=boundaries[:-1]+((bars-1,'half'),)
-    patterns=related_patterns(bars,meter,intent,boundaries,seed)
+    patterns=related_patterns(bars,meter,intent,boundaries,seed,bar_intents)
     prior=neural_prior(model_notes,program,bpm)
     candidates=[]
-    for hcost,spans in harmony_variants(key,meter,patterns,boundaries,seed,intent):
-        result=line_search(key,meter,patterns,spans,boundaries,intent,seed,prior,previous)
+    for hcost,spans in harmony_variants(key,meter,patterns,boundaries,seed,intent,bar_intents):
+        result=line_search(key,meter,patterns,spans,boundaries,intent,seed,prior,previous,bar_intents)
         if result:
             cost,pitches,details=result
             candidates.append((cost+.19*hcost/bars,spans,pitches,details))
@@ -160,10 +169,11 @@ def compose_expectant(bars,bpm,seed,meter,intent,key=Key(),program=0,*,model_not
     # from the same candidate search without the model prior.
     model_influence=False
     if prior:
-        _,plain=compose_expectant(bars,bpm,seed,meter,intent,key,program,previous=previous,closing=closing)
+        _,plain=compose_expectant(bars,bpm,seed,meter,intent,key,program,previous=previous,closing=closing,bar_intents=bar_intents)
         model_influence=tuple(pitches)!=tuple(x['pitch'] for x in plain['melody'])
     symbols=[];info=[];ix=0
     for bar,pat in enumerate(patterns):
+        local=bar_intents[bar] if bar_intents is not None else intent
         for s in pat:
             t=bar*meter.ticks+s.offset;ch=at(spans,t).chord
             q=None if s.rest else pitches[ix]
@@ -173,8 +183,8 @@ def compose_expectant(bars,bpm,seed,meter,intent,key=Key(),program=0,*,model_not
                 bits,motif=details[ix]
                 info.append(dict(tick=t,pitch=q,role=role,expectation_bits=bits,motif_step=motif,chord=ch.label))
                 ix+=1
-            art='legato' if intent.rhythm.flow>.65 else 'normal' if intent.rhythm.flow>.4 else 'staccato'
-            symbols.extend(slot_symbols(t,s,q,meter,66+4*meter.weight(s.offset)+(4 if s.intent=='syncopation' else 0),art,role))
+            art='legato' if local.rhythm.flow>.65 else 'normal' if local.rhythm.flow>.4 else 'staccato'
+            symbols.extend(slot_symbols(t,s,q,meter,round(59+14*local.energy+4*meter.weight(s.offset)+(4 if s.intent=='syncopation' else 0)),art,role))
     melody=Voice('melody',program,tuple(symbols))
     parts=[[],[],[]]
     voicings=choose_voice_path(spans,melody,key,{b for b,_ in boundaries},meter)
@@ -188,5 +198,6 @@ def compose_expectant(bars,bpm,seed,meter,intent,key=Key(),program=0,*,model_not
         harmony=[dict(start=s.start,end=s.end,bass_pitch=v[0],voicing=v,**asdict(s.chord)) for s,v in zip(spans,voicings)],
         melody=info,candidates=len(candidates),model_proposal_notes=len(model_notes),
         model_interval_prior=prior,model_changed_selected_melody=model_influence,
+        bar_intents=[asdict(x) for x in (bar_intents or (intent,)*bars)],
         expectation_model='hand-designed contextual prior, not measured listener expectation')
     return score,report

@@ -63,3 +63,6 @@
 
 ## Score Foundation（新規楽譜基盤）
 [設計・試聴](docs/SCORE_FOUNDATION.md) — 音楽時間・音価・休符・タイ・拍節に基づく生成。既存ライブは変更しない。
+
+## Score v2（期待・グルーヴ・編曲）
+`python audition_score_v2.py --bars 12 --seed 42 --output auditions/score-v2` — prototype/engine2内で実行。--soundfontでWAV、--aiでローカルAI、--controlsで記録済みの身体表現を試験入力。詳しくは[設計・試聴](docs/SCORE_FOUNDATION.md)。

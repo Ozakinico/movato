@@ -5,7 +5,7 @@ rhythm. Syncopation is a deliberate opt-in operation, not a rounding accident.
 """
 from dataclasses import dataclass,replace
 import math,random
-from score_core import Meter,PPQ,VALUES,Symbol,Voice,split_value
+from score_core import Meter,PPQ,VALUES,Symbol,Voice,split_value,ordinary_value
 
 @dataclass(frozen=True)
 class RhythmIntent:
@@ -28,15 +28,7 @@ def legal_value(meter,start,duration):
     """Default notation keeps weak attacks from obscuring stronger beat groups.
     A stronger attack may sustain across weaker beats; not every beat needs an
     attack. Compound meters and tuplets are future work."""
-    if duration not in VALUES or start<0 or start+duration>meter.ticks:return False
-    if duration==meter.ticks:return start==0
-    if duration>=PPQ and start%PPQ:return False
-    if duration>=2*PPQ and meter.numerator==4 and start not in (0,2*PPQ):return False
-    if duration==720 and start%480:return False
-    if duration==480 and start%480:return False
-    for t in range(((start//PPQ)+1)*PPQ,start+duration,PPQ):
-        if meter.weight(t)>meter.weight(start):return False
-    return True
+    return ordinary_value(meter,start,duration)
 
 def pattern_key(slots):return tuple((s.duration,s.rest) for s in slots)
 

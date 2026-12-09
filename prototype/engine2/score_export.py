@@ -25,7 +25,7 @@ def write_score_midi(path,score,*,click=False,expressive=True,groove=None):
     def emit(track,channel,events):
         last=0
         for t,kind,pitch,vel in sorted(events):
-            if kind==2:track.append(mido.Message('control_change',channel=channel,control=pitch,value=vel,time=t-last))
+            if kind==1:track.append(mido.Message('control_change',channel=channel,control=pitch,value=vel,time=t-last))
             else:track.append(mido.Message('note_on' if kind else 'note_off',channel=channel,note=pitch,velocity=vel,time=t-last))
             last=t
         track.append(mido.MetaMessage('end_of_track',time=max(0,score.ticks-last)))
@@ -36,9 +36,9 @@ def write_score_midi(path,score,*,click=False,expressive=True,groove=None):
         tr.append(mido.Message('program_change',program=v.program,channel=ch,time=0))
         events=[]
         for first,start,off,velocity in performance(v,score,groove,expressive):
-            events.extend(((start,1,first.pitch,velocity),(off,0,first.pitch,0)))
+            events.extend(((start,2,first.pitch,velocity),(off,0,first.pitch,0)))
         if expressive:
-            events.extend((t,2,number,value) for t,number,value in expression_cc(score,v,groove))
+            events.extend((t,1,number,value) for t,number,value in expression_cc(score,v,groove))
         emit(tr,ch,events)
     if click:
         tr=mido.MidiTrack();mid.tracks.append(tr)
@@ -46,7 +46,7 @@ def write_score_midi(path,score,*,click=False,expressive=True,groove=None):
         events=[]
         for t in range(0,score.ticks,PPQ):
             w=score.meter.weight(t);pitch=76 if w==4 else 77
-            events.extend(((t,1,pitch,83 if w==4 else 66 if w==3 else 54),(t+PPQ//12,0,pitch,0)))
+            events.extend(((t,2,pitch,83 if w==4 else 66 if w==3 else 54),(t+PPQ//12,0,pitch,0)))
         emit(tr,9,events)
     path=Path(path);path.parent.mkdir(parents=True,exist_ok=True);mid.save(str(path))
 

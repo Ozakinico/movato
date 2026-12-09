@@ -16,7 +16,7 @@ def candidates(span,foreground,root_required):
     for b in range(35,53):
         if b%12 not in (ch.pitches[:1] if root_required else ch.pitches):continue
         remaining=set(ch.pitches)-{b%12}
-        for low in range(max(b+3,45),min(top-2,62)+1):
+        for low in range(max(b+3,41),min(top-2,62)+1):
             if low%12 not in remaining:continue
             for high in range(low+3,min(top,69,low+12)+1):
                 if high%12 not in remaining or high%12==low%12:continue

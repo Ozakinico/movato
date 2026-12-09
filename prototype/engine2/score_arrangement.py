@@ -53,6 +53,12 @@ def arrange_score(score,report,seed,*,ensemble='compact',depth=.55,drive=.45,lev
         startbar=endbar
     def section(bar):return next(s for s in sections if s['start_measure']<=bar+1<=s['end_measure'])
     def energy(bar):return levels[bar]
+    def playable(preferred,symbols):
+        pitches=[s.pitch for s in symbols if s.pitch is not None]
+        for p in (preferred,*programs,0):
+            low,high=RANGES.get(p,(0,127))
+            if all(low<=q<=high for q in pitches):return p
+        return 0
     def write_segment(out,start,end,pitch,vel,art,role):
         if end<=start:return
         if pitch is None:out.extend(rest_span(start,end-start,m,role=role))
@@ -143,9 +149,9 @@ def arrange_score(score,report,seed,*,ensemble='compact',depth=.55,drive=.45,lev
                     write_segment(pulse_out,t,t+PPQ//2,q,round(35+16*e),'normal','color')
                     if t+PPQ//2<end:write_segment(pulse_out,t+PPQ//2,end,None,1,'normal','rest')
                 else:write_segment(pulse_out,t,end,None,1,'normal','rest')
-    voices=foreground+(Voice('bass',programs[1],tuple(bass_out)),
-        Voice('inner 1',programs[2],merge_common(inner_out[0])),
-        Voice('inner 2',programs[2],merge_common(inner_out[1])))
+    voices=foreground+(Voice('bass',playable(programs[1],bass_out),tuple(bass_out)),
+        Voice('inner 1',playable(programs[2],inner_out[0]),merge_common(inner_out[0])),
+        Voice('inner 2',playable(programs[2],inner_out[1]),merge_common(inner_out[1])))
     if counter_program is not None:voices+=(Voice('counter',counter_program,tuple(counter_out)),)
     if pulse_program is not None:voices+=(Voice('color pulse',pulse_program,tuple(pulse_out)),)
     return replace(score,voices=voices),sections
