@@ -28,7 +28,7 @@ from calibration import Calibration,conduct_gate
 from harmony_plan import plan_harmony
 from rhythm import next_slot,align_generated,accompaniment
 from guide import draw_targets,panel
-from startup import CountStroke,ready_pose
+from startup import CountStroke,ready_pose,count_point
 
 # Preserve and reuse ONLY the motion probe and fallback from movato, not melo.
 PHASE1=Path(__file__).resolve().parent.parent/"phase1"
@@ -180,7 +180,7 @@ def main():
     cap=pose=None
     camera_device=None
     right,left=Strike(),Strike()
-    count_stroke=CountStroke()
+    count_stroke=CountStroke(a.motion_sensitivity)
     hold_until=-1.
     direct_hold_until=-1.
     retry_at=0.
@@ -265,7 +265,8 @@ def main():
                             if strength is not None and (controller.state=='PERFORMING' or (hand=='left' and a.left_cue and controller.state=='ARMED')):
                                 hits.append((hand,strength))
                         if controller.state in ('ARMED','COUNT_IN'):
-                            if count_stroke.update(now,motion_sample.right):
+                            point,source=count_point(lm,image.shape[1]/image.shape[0],motion_sample,hands)
+                            if count_stroke.update(now,point,source):
                                 hits.append(('right',.8))
                         if hits:
                             hold_until=now+.23
@@ -311,6 +312,7 @@ def main():
                             success,gain=result
                             if success:
                                 a.motion_sensitivity=gain
+                                count_stroke=CountStroke(gain)
                                 motion_reader=ExpressionReader(gain)
                             log.append({'calibration_success':success,'sensitivity':a.motion_sensitivity})
                             print('Calibration', 'OK' if success else 'insufficient movement', a.motion_sensitivity)
@@ -472,9 +474,9 @@ def main():
                 input_role=('melody' if controller.mode=='melody' or (controller.mode=='auto' and auto_melody) else
                     'conduct' if controller.mode=='conduct' or (controller.mode=='auto' and controller.tempo_dynamic and controller.conducting) else 'drums')
                 if not a.keyboard:
-                    draw_targets(cv2,image,lm,controller.state,tuple(h for h,t in hit_flash.items() if now-t<.18),input_role,a.drums,count_stroke.raised)
+                    draw_targets(cv2,image,lm,controller.state,tuple(h for h,t in hit_flash.items() if now-t<.18),input_role,a.drums,count_stroke)
                 display=panel(cv2,image,controller,planner,now,session.held,a.drums,last_drum,
-                    f"{'TRACKED' if tracking_ok else 'CHECK CAMERA / HANDS'} | {model_status}",a.debug_ui,lines,input_role,session.rearm_block)
+                    f"{'TRACKED' if tracking_ok else 'CHECK CAMERA / HANDS'} | {model_status}",a.debug_ui,lines,input_role,session.rearm_block,count_stroke)
                 cv2.imshow("movato / integrated live",display)
                 if camera_device: title(cv2,"movato / integrated live","movato / "+camera_device.label)
                 key=cv2.waitKey(1)&255
@@ -520,11 +522,19 @@ def main():
                     controller.set_mode("auto" if controller.mode=="melody" else "melody")
                 if a.keyboard and key in (ord("["),ord("]")):
                     melody_position=clamp(melody_position+(1 if key==ord("]") else -1)/max(1,melody_range[1]-melody_range[0]))
-                if key==ord('a') and controller.state=='STANDBY':
+                if key==ord('a') and controller.state=='STANDBY' and not calibration.active:
                     session.rearm_block=False
                     controller.arm(time.monotonic())
-                if key==32 and (a.keyboard or controller.state in ('ARMED','COUNT_IN')):
+                if key in (10,13) and not calibration.active:
                     now=time.monotonic()
+                    if controller.start_preset(now):
+                        session.rearm_block=False
+                        log.append({'start':'preset','bpm':controller.intent.bpm,'time':now})
+                if key==32 and not calibration.active and (a.keyboard or controller.state in ('STANDBY','ARMED','COUNT_IN')):
+                    now=time.monotonic()
+                    if controller.state=='STANDBY':
+                        session.rearm_block=False
+                        controller.arm(now)
                     hit('right',.8)
                 if a.keyboard:
                     now=time.monotonic()

@@ -72,9 +72,8 @@ class Controller:
                 self.lost_since=now
             if self.state=="STANDBY":
                 self.ready_since=None
-            elif self.state in ("ARMED","COUNT_IN") and now-self.lost_since>=1.0:
-                self.reset()
-                return
+            # Preserve explicit preparation and count through tracking gaps.
+            # A long idle session can be cancelled with R; no hidden count reset.
             self.conducting=False
             self.conduct_since=None
             self.last_motion=None
@@ -89,12 +88,7 @@ class Controller:
                 self.ready_since=now
             elif now-self.ready_since>=.25:
                 self.arm(now)
-        elif self.state=="ARMED" and now-self.armed_at>20.:
-            self.reset()
-        elif self.state=="COUNT_IN" and now-self.taps[-1]>2.5:
-            self.taps.clear()
-            self.state="ARMED"
-            self.armed_at=now
+        # ARMED and COUNT_IN are latched until completion or explicit reset.
         if self.state=="PERFORMING":
             if gate:
                 if self.conduct_since is None:
@@ -125,19 +119,26 @@ class Controller:
             return False
         if self.taps and now-self.taps[-1]<.286:
             return False
-        if self.taps and now-self.taps[-1]>2.5:
-            self.taps.clear()
         self.taps.append(now)
         self.state="COUNT_IN"
         if len(self.taps)==4:
             gaps=[b-a for a,b in zip(self.taps,self.taps[1:])]
-            period=median(gaps)
+            # A missed recognition or pause is not a reason to erase progress.
+            valid=[g for g in gaps if .286<=g<=1.395]
+            period=median(valid) if valid else 60/self.intent.bpm
             # Median absorbs an uneven tap; a beginner need not pass a rhythm exam.
             self.intent=replace(self.intent,bpm=round(clamp(60/period,43.,210.)))
             self.deadline=now+60/self.intent.bpm
             self.state="SCHEDULED"
             return True
         return False
+
+    def start_preset(self,now):
+        """Explicit alternative when gesture counting is not useful."""
+        if self.state not in ("STANDBY","ARMED","COUNT_IN"): return False
+        self.deadline=now+60/self.intent.bpm
+        self.state="SCHEDULED"
+        return True
 
     def tick(self,now):
         if self.state=="SCHEDULED" and now>=self.deadline:
