@@ -19,7 +19,7 @@ from composition import Director,weave_theme
 from session import Session
 from orchestration import orchestrate
 from motion_expression import ExpressionReader,IntentFollower,body_sample,expression_blocked
-from camera import scan,choose,open_selected
+from camera import scan,discover,choose,open_selected
 from camera_names import backend_name,ascii_name,title
 from transport import ConductorClock,FermataGesture
 from colors import add_colors
@@ -192,7 +192,7 @@ def main():
         if not a.keyboard:
             import mediapipe as mp
             if a.camera is None:
-                selected=choose(cv2,scan(cv2,a.camera_scan),a.camera_height)
+                selected=choose(cv2,discover(cv2,a.camera_scan),a.camera_height)
                 if selected is None: return
                 camera_device,cap=selected
                 a.camera=camera_device.index

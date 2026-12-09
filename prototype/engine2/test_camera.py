@@ -1,5 +1,5 @@
 import unittest
-from camera import scan,open_camera,choose,Device,open_selected
+from camera import scan,discover,open_camera,choose,Device,open_selected
 from camera_names import CameraName,apple_names,ascii_name
 from unittest.mock import patch
 
@@ -22,7 +22,12 @@ class CV:
     def VideoCapture(self,index,backend=None):
         c=Capture(index);c.backend=backend;self.captures.append(c);return c
 
-class CameraTests(unittest.TestCase):
+class NoWait(unittest.TestCase):
+    def setUp(self):
+        sleeper=patch('camera.time.sleep')
+        sleeper.start();self.addCleanup(sleeper.stop)
+
+class CameraTests(NoWait):
     def test_scan_readable_only_and_releases(self):
         cv=CV()
         self.assertEqual([d.index for d in scan(cv,4,metadata=[])],[0,3])
@@ -54,7 +59,7 @@ class PreviewCV(CV):
     def getWindowProperty(self,*args): return 1
     def waitKey(self,*args): return next(self.keys)
 
-class PreviewTests(unittest.TestCase):
+class PreviewTests(NoWait):
     def test_switch_and_confirm(self):
         cv=PreviewCV([ord('n'),13])
         device,cap=choose(cv,[Device(0,640,480,'Built-in'),Device(3,640,480,'USB camera',1200)])
@@ -70,7 +75,7 @@ class PreviewTests(unittest.TestCase):
         self.assertTrue(cv.captures[0].closed)
 
 
-class NameTests(unittest.TestCase):
+class NameTests(NoWait):
     def test_metadata_backend_is_used(self):
         cv=CV()
         devices=scan(cv,4,metadata=[CameraName(3,"External",1200)])
@@ -106,3 +111,47 @@ class NameTests(unittest.TestCase):
         d=Device(0,640,480,"外部カメラ")
         self.assertIn("外部カメラ",d.label)
         self.assertTrue(ascii_name(d.name).isascii())
+
+
+class DelayedCapture(Capture):
+    def __init__(self,index):
+        super().__init__(index);self.reads=0
+    def read(self):
+        self.reads+=1
+        return (False,None) if self.reads<4 else super().read()
+
+class StartupTests(NoWait):
+    def test_warmup_retries(self):
+        cv=CV();cap=DelayedCapture(0)
+        with patch.object(cv,'VideoCapture',return_value=cap):
+            selected,_=open_camera(cv,0)
+        self.assertIs(selected,cap)
+        self.assertEqual(cap.reads,4)
+        self.assertFalse(cap.closed)
+    def test_requested_resolution_falls_back(self):
+        cv=CV();bad=Capture(2);good=Capture(0)
+        with patch.object(cv,'VideoCapture',side_effect=[bad,good]):
+            cap,_=open_camera(cv,0)
+        self.assertTrue(bad.closed)
+        self.assertIs(cap,good)
+        self.assertFalse(good.closed)
+    def test_discovery_does_not_open_named_devices(self):
+        cv=CV()
+        with patch('camera.names',return_value=[CameraName(0,'Built-in',1200)]):
+            devices=discover(cv)
+        self.assertEqual(devices[0].name,'Built-in')
+        self.assertEqual(cv.captures,[])
+    def test_unavailable_preview_can_switch(self):
+        cv=PreviewCV([ord('n'),13])
+        device,cap=choose(cv,[Device(2,0,0,'Unavailable'),Device(3,0,0,'USB')])
+        self.assertEqual(device.index,3)
+        self.assertTrue(all(c.closed for c in cv.captures[:-1]))
+        self.assertFalse(cap.closed)
+    def test_unavailable_preview_can_retry(self):
+        cv=PreviewCV([13,ord('r'),13])
+        bad1,bad2,good=Capture(2),Capture(2),Capture(0)
+        with patch.object(cv,'VideoCapture',side_effect=[bad1,bad2,good]):
+            device,cap=choose(cv,[Device(0,0,0)])
+        self.assertIs(cap,good)
+        self.assertTrue(bad1.closed and bad2.closed)
+        self.assertEqual(device.width,640)
