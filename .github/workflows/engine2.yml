@@ -43,6 +43,8 @@ jobs:
       - run: python audition_score.py --stage harmony --bars 8 --seed 43 --key A --mode minor --output auditions/score-minor
       - run: python audition_score_v2.py --bars 12 --seed 42 --output auditions/score-v2
       - run: python audition_score_v2.py --stage ensemble --bars 8 --meter 3 --key A --mode minor --seed 43 --curve rhythmic --output auditions/score-v2-minor
+      - run: python audition_score_v3.py --bars 12 --seed 42 --output auditions/score-v3
+      - run: python audition_score_v3.py --stage ensemble --bars 8 --meter 3 --key A --mode minor --seed 43 --curve rhythmic --output auditions/score-v3-minor
       - uses: actions/upload-artifact@v4
         with:
           name: form-${{ matrix.os }}

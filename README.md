@@ -66,3 +66,6 @@
 
 ## Score v2（期待・グルーヴ・編曲）
 `python audition_score_v2.py --bars 12 --seed 42 --output auditions/score-v2` — prototype/engine2内で実行。--soundfontでWAV、--aiでローカルAI、--controlsで記録済みの身体表現を試験入力。詳しくは[設計・試聴](docs/SCORE_FOUNDATION.md)。
+
+## Score v3
+`python audition_score_v3.py --bars 12 --seed 42 --output auditions/score-v3` — 動機・楽節候補・リズムの相互作用。--previousでv2と比較。

@@ -26,3 +26,6 @@ Score, Meter, TempoMap, Voice, Symbol。拍位置、強弱の階層、音価・�
 
 ## v2 試聴セットとAI・身体表現の試験接続
 `python audition_score_v2.py --bars 12 --seed 42 --soundfont ~/movato-sounds/generaluser.sf2 --output auditions/score-v2` で melody/harmony/groove/ensemble を出力。同一楽譜の主旋律を全段階で保持（編成では楽器受け渡し）。--stage で単独出力、baselineで旧Score。--curve steady/gentle/expansive/rhythmic は評価用入力。--novelty, --tension, --drive, --depth, --swing, --push で独立比較。--ai は実Anticipatoryを小節窓で推論し、音程遷移の弱い提案priorを合同探索へ渡す。AIによる旋律選択の変化を比較記録するが、モデルの生成物や楽曲構成を丸ごと採用しない。--controls は既存--record JSONのPERFORMING制御軌跡を指定小節数へ正規化し、各小節の密度/flow/強弱/緊張に反映する。テンポ固定、直接入力再演奏・サンプル同期なし。ライブ標準は旧版のまま、次に低遅延先読み/記憶の実機検証が必要。
+
+## Score v3 / 動機と楽節の個性
+試聴でv2は拍節を維持できたが均質で面白みに乏しいと評価。拍節の合法な小さなリズムセルを候補生成し、主題の冒頭を再現、応答・展開・対比・終止を別々に設計する。複数の楽節候補を音価の対比、実現した音程動機、和声機能、輪郭で比較する。単純な密度増加を目的にしない。`score_interlock` は実際の主旋律の発音位置を参照し、低音の拍の支え、内声の持続、弱位置の応答を分担する。タイ・休符・楽譜は保持。`python audition_score_v3.py --bars 12 --seed 42 --soundfont ~/movato-sounds/generaluser.sf2 --output auditions/score-v3`。`--previous`で同一入力のv2、`--character` 0–1、`--candidates` 1–6。JSONに候補/リズム診断を保存。新しい音楽的品質の聴感評価は未実施、ライブ標準は変更なし。

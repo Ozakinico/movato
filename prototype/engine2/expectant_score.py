@@ -80,7 +80,7 @@ def harmony_variants(key,meter,patterns,boundaries,seed,intent,bar_intents=None)
 def at(spans,tick):
     return next(s for s in spans if s.start<=tick<s.end)
 
-def line_search(key,meter,patterns,spans,boundaries,intent,seed,neural=None,previous=None,bar_intents=None):
+def line_search(key,meter,patterns,spans,boundaries,intent,seed,neural=None,previous=None,bar_intents=None,character=0.,motif_steps=()):
     attacks=attacks_for(patterns,meter,boundaries)
     rng=random.Random(seed);center=68+rng.choice((-2,0,2))
     if previous is not None:center=round(.72*center+.28*previous)
@@ -90,6 +90,8 @@ def line_search(key,meter,patterns,spans,boundaries,intent,seed,neural=None,prev
     for j,a in enumerate(attacks):groups.setdefault(a.bar,[]).append(j)
     positions={j:k for ids in groups.values() for k,j in enumerate(ids)}
     ends={b:c for b,c in boundaries}
+    pivot=(2 if meter.numerator>=3 else 1)*PPQ
+    opening_keys=[pattern_key(tuple(s for s in pat if s.offset<pivot)) for pat in patterns]
     states=[(0.,(),False,0,())]
     for i,a in enumerate(attacks):
         local=bar_intents[a.bar] if bar_intents is not None else intent
@@ -103,6 +105,12 @@ def line_search(key,meter,patterns,spans,boundaries,intent,seed,neural=None,prev
         endbar=next(b for b in ends if b>=a.bar)
         progress=(a.bar-startbar+a.slot.offset/meter.ticks)/(endbar-startbar+1)
         target=center+3.5*math.sin(math.pi*progress)*(1 if seed%2 else -1)
+        if character:
+            # Stronger phrase contour: distinct peak timing and register arc,
+            # with arrival returning towards the central register.
+            peak=.46+.18*((seed%7)/6)
+            arc=progress/peak if progress<=peak else (1-progress)/(1-peak)
+            target=center+(1 if (startbar//4+seed)%3 else -1)*(2.5+4*character)*max(0,arc)
         if a.cadence:target=center
         next_states={}
         for cost,seq,pending,old_step,log in states:
@@ -114,6 +122,13 @@ def line_search(key,meter,patterns,spans,boundaries,intent,seed,neural=None,prev
             if refs and pos>0:
                 ref=groups[refs[0]]
                 if pos<len(ref):motif=seq[ref[pos]]-seq[ref[pos-1]]
+            if character and a.slot.offset<pivot and pos>0:
+                refs=[b for b in range(a.bar-1,-1,-1) if opening_keys[b]==opening_keys[a.bar]]
+                if refs:
+                    ref=groups[refs[-1]]
+                    if pos<len(ref):motif=seq[ref[pos]]-seq[ref[pos-1]]
+                elif motif_steps and pos<=len(motif_steps):
+                    motif=motif_steps[pos-1]
             prior=pitch_prior(key,ch,options,prev,old_step,structural=structural,motif_step=motif,arrival=bool(a.cadence))
             for q in options:
                 d=0 if prev is None else q-prev;ad=abs(d)
@@ -134,7 +149,11 @@ def line_search(key,meter,patterns,spans,boundaries,intent,seed,neural=None,prev
                 if seq and abs(old_step)>=5 and (d*old_step>=0 or ad>3):pen+=.8
                 if len(seq)>=2 and q==seq[-2] and d:pen+=.36
                 if seq and d==0:pen+=.20
-                if motif is not None:pen+=.18*abs(d-motif)
+                if motif is not None:pen+=(.18+.38*character)*abs(d-motif)
+                if character and prev is not None and structural and 3<=ad<=5 and abs(old_step)<=2:
+                    pen-=.34*character
+                if character and prev is not None and a.slot.duration>=PPQ*1.5 and d==0:
+                    pen+=.45*character
                 if neural and prev is not None:pen-=.28*math.log1p(20*neural.get(d,0.))
                 if a.cadence=='authentic' and prev is not None and prev%12==(key.tonic-1)%12 and d==1:pen-=.9
                 item=(cost+pen,seq+(q,),nc,d,log+((round(surprise(prior[q]),3),motif),))
@@ -148,28 +167,34 @@ def line_search(key,meter,patterns,spans,boundaries,intent,seed,neural=None,prev
     best=min((x for x in states if not x[2]),key=rank,default=None)
     return (rank(best),best[1],best[4]) if best else None
 
-def compose_expectant(bars,bpm,seed,meter,intent,key=Key(),program=0,*,model_notes=(),previous=None,closing=True,bar_intents=None):
+def compose_expectant(bars,bpm,seed,meter,intent,key=Key(),program=0,*,model_notes=(),previous=None,closing=True,bar_intents=None,patterns_override=None,character=0.,motif_steps=()):
     if not 2<=bars<=64:raise ValueError('expectant study needs 2–64 measures')
     if bar_intents is not None:
         bar_intents=tuple(bar_intents)
         if len(bar_intents)!=bars:raise ValueError('one expression intent per measure required')
     boundaries=phrase_boundaries(bars)
     if not closing:boundaries=boundaries[:-1]+((bars-1,'half'),)
-    patterns=related_patterns(bars,meter,intent,boundaries,seed,bar_intents)
+    patterns=tuple(patterns_override) if patterns_override is not None else related_patterns(bars,meter,intent,boundaries,seed,bar_intents)
+    if len(patterns)!=bars:raise ValueError('wrong pattern count')
     prior=neural_prior(model_notes,program,bpm)
     candidates=[]
     for hcost,spans in harmony_variants(key,meter,patterns,boundaries,seed,intent,bar_intents):
-        result=line_search(key,meter,patterns,spans,boundaries,intent,seed,prior,previous,bar_intents)
+        result=line_search(key,meter,patterns,spans,boundaries,intent,seed,prior,previous,bar_intents,character,motif_steps)
         if result:
             cost,pitches,details=result
-            candidates.append((cost+.19*hcost/bars,spans,pitches,details))
+            harmony_cost=.19*hcost/bars
+            if character:
+                changes=sum(a.chord.degree!=b.chord.degree for a,b in zip(spans,spans[1:]))
+                functions=sum((a.chord.function,b.chord.function) in (('T','P'),('P','D'),('D','T')) for a,b in zip(spans,spans[1:]))
+                harmony_cost+=character*(.12*abs(changes/bars-(.70+.50*intent.tension))-.09*functions/bars)
+            candidates.append((cost+harmony_cost,spans,pitches,details))
     if not candidates:raise RuntimeError('no valid expectation score')
-    _,spans,pitches,details=min(candidates,key=lambda x:x[0])
+    selected_cost,spans,pitches,details=min(candidates,key=lambda x:x[0])
     # AI evidence is counted as influential only if selected pitches differ
     # from the same candidate search without the model prior.
     model_influence=False
     if prior:
-        _,plain=compose_expectant(bars,bpm,seed,meter,intent,key,program,previous=previous,closing=closing,bar_intents=bar_intents)
+        _,plain=compose_expectant(bars,bpm,seed,meter,intent,key,program,previous=previous,closing=closing,bar_intents=bar_intents,patterns_override=patterns_override,character=character,motif_steps=motif_steps)
         model_influence=tuple(pitches)!=tuple(x['pitch'] for x in plain['melody'])
     symbols=[];info=[];ix=0
     for bar,pat in enumerate(patterns):
@@ -196,7 +221,7 @@ def compose_expectant(bars,bpm,seed,meter,intent,key=Key(),program=0,*,model_not
     score=Score(meter,TempoMap((Tempo(0,bpm),)),bars,voices,key.name,key.mode)
     report=dict(phrases=[dict(end_measure=b+1,cadence=c) for b,c in boundaries],
         harmony=[dict(start=s.start,end=s.end,bass_pitch=v[0],voicing=v,**asdict(s.chord)) for s,v in zip(spans,voicings)],
-        melody=info,candidates=len(candidates),model_proposal_notes=len(model_notes),
+        melody=info,candidates=len(candidates),selected_cost=selected_cost,measure_ticks=meter.ticks,motif_pivot=(2 if meter.numerator>=3 else 1)*PPQ,model_proposal_notes=len(model_notes),
         model_interval_prior=prior,model_changed_selected_melody=model_influence,
         bar_intents=[asdict(x) for x in (bar_intents or (intent,)*bars)],
         expectation_model='hand-designed contextual prior, not measured listener expectation')
