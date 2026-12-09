@@ -9,6 +9,7 @@ from events import Event
 from orchestration import RANGES
 from playing import family
 from score_plan import Form,Harmony,Palette,clamp
+from lyric import singing,shape_cell,melodic_line
 
 @dataclass(frozen=True)
 class Cell:
@@ -42,7 +43,9 @@ def model_cell(notes,program,beat,offset=0):
     return tuple(Cell(t,max(-12,min(12,n.pitch-first)),min(1.8,max(.25,n.duration/beat))) for t,n in seq)
 
 class AdaptiveComposer:
-    def __init__(self,seed,programs,bpm):
+    def __init__(self,seed,programs,bpm,*,lyrical=True):
+        self.lyrical=lyrical
+        self.phrase_anchor=None
         if len(programs)<3 or len(set(programs))!=len(programs):raise ValueError('need distinct ensemble programs')
         self.programs=tuple(programs)
         self.rng=random.Random(seed)
@@ -197,15 +200,21 @@ class AdaptiveComposer:
             if not cell:cell=self.motifs[motif_id]
             cell=self.express_cell(cell,p,pos,plan.length)
             cell=tuple(sorted({c.time:c for c in cell if c.time<4}.values(),key=lambda c:c.time))
+            if self.lyrical:cell=shape_cell(cell,p,pos,plan.length)
             if finish:cell=(Cell(0,0,1.),Cell(2,0,2.))
             lo,hi=range_for(lead,'lead')
             center=lo+(hi-lo)*(.37+.26*p.register+.13*p.width)
             anchor=self.previous.get('lead',round(center))
             anchor=nearest(first.pcs,lo,hi,center*.6+anchor*.4)
+            if self.lyrical:
+                if pos==0 or self.phrase_anchor is None:self.phrase_anchor=anchor
+                anchor=nearest(first.pcs,lo,hi,self.phrase_anchor)
             melodic=[]
             # Write the lead, respecting harmonic boundaries and phrase-level dynamics.
             arc=math.sin(math.pi*(pos+.5)/plan.length)
             model_roles=['lead'] if idea and (self.used_model or (pos>0 and pos%2==1 and plan.variation!='return')) else []
+            line=melodic_line(cell,p,plan,pos,chords,self.harmony.scale,self.harmony.tonic,lo,hi,
+                self.previous.get('lead',anchor),anchor,center,finish) if self.lyrical else None
             for i,c in enumerate(cell):
                 ch=chord_at(c.time)
                 prev=self.previous.get('lead',anchor)
@@ -220,7 +229,12 @@ class AdaptiveComposer:
                 if c.time<2 and pitch%12 not in second.pcs:maxlen=min(maxlen,2-c.time)
                 dur=min(maxlen,c.length*(.85+.35*p.flow))*(.64+.34*p.flow)*(1-.20*p.articulation)
                 if finish and i==len(cell)-1:dur=1.9
+                if line is not None:pitch,dur=line[i]
                 vel=49+39*p.energy+12*arc+ (7 if strong else 0)
+                if self.lyrical and singing(p):
+                    # Sustain-oriented notes need sufficient attack amplitude;
+                    # phrasing is carried by expression rather than detached accents.
+                    vel=60+28*p.energy+9*arc+(3 if strong else 0)
                 put(lead,pitch,c.time,max(.06,dur),vel)
                 melodic.append((c.time,pitch,dur))
                 self.previous['lead']=pitch
@@ -236,7 +250,7 @@ class AdaptiveComposer:
                     q=nearest((ch.pcs[2],),lo,hi,root)
                     put(bass,q,t+1,.67,44+22*p.energy)
                 else:
-                    put(bass,root,t,1.82,45+28*p.energy)
+                    put(bass,root,t,1.98 if self.lyrical and singing(p) else 1.82,45+28*p.energy)
                 # Two inner voices; optional upper chord color on high depth.
                 lo,hi=range_for(inner,'inner')
                 active=[q for a,q,d in melodic if a<t+2 and a+d>t]
@@ -253,8 +267,8 @@ class AdaptiveComposer:
                 pair=min(pairs)[1] if pairs else (nearest(ch.pcs,lo,hi,lo+5),)
                 self.previous['inner']=(pair[0],pair[-1])
                 for j,n in enumerate(pair):
-                    if plan.texture=='sustain':
-                        put(inner,n,t,1.86,27+22*p.depth+10*p.energy)
+                    if plan.texture=='sustain' or (self.lyrical and singing(p)):
+                        put(inner,n,t,1.98 if self.lyrical and singing(p) else 1.86,27+22*p.depth+10*p.energy)
                     elif plan.texture=='pulse':
                         put(inner,n,t+.5*j,.68,31+18*p.energy)
                         put(inner,n,t+1.25+.25*j,.43,26+18*p.energy)
@@ -298,6 +312,8 @@ class AdaptiveComposer:
                     if len(active_notes)>=max(3,round(3+4*p.depth)):continue
                     q=min(choices,key=lambda q:(abs(q-target)+(.6 if q==previous else 0)+sum(.7 for n in active_notes if q%12==n.pitch%12),q))
                     length={'counter':.84+.58*p.flow,'pulse':.30+.17*p.flow,'color':.44,'support':1.78}[role]
+                    if self.lyrical and singing(p) and role in ('counter','support'):
+                        length=1.65 if role=='counter' else 1.98
                     if i+1<len(times):length=min(length,times[i+1]-t)
                     length=min(length,(2 if t<2 else 4)-t)
                     put(program,q,t,length,{'counter':44,'pulse':31,'color':33,'support':29}[role]+20*p.energy)

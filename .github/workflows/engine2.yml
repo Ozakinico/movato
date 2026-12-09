@@ -31,6 +31,7 @@ jobs:
       - run: python audition_form.py --bars 16 --ensemble orchestral --output auditions/form-long
       - run: python audition_coherent.py --bars 8 --seed 42 --output auditions/coherent
       - run: python audition_adaptive.py --bars 24 --curve expansive --seed 42 --output auditions/adaptive-expansive
+      - run: python audition_adaptive.py --bars 24 --curve expansive --seed 42 --fragmented --output auditions/adaptive-fragmented
       - run: python audition_adaptive.py --bars 16 --curve intimate --seed 43 --ensemble cinematic --output auditions/adaptive-intimate
       - run: python audition_adaptive.py --bars 16 --curve rhythmic --seed 42 --ensemble electronic --output auditions/adaptive-rhythmic
       - uses: actions/upload-artifact@v4

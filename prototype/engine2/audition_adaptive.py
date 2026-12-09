@@ -14,6 +14,7 @@ from rhythm import align_generated,accompaniment
 from playing import plan_playing
 from midi_io import write_midi
 from export_take import render
+from lyric import connect_score,melody_metrics
 
 # Independent expression controls: e, tension, density, flow, width, brightness, drive, depth.
 CURVES={
@@ -31,9 +32,9 @@ def expression(name,i,bars,bpm):
     v=Intent(bpm,e,.43+.20*w,0.,1-f,t,d,f,.5)
     return v,Palette.from_intent(v,width=w,brightness=bright,drive=drive,depth=depth)
 
-def audition(bars,seed,ensemble,bpm,curve,model=None,baseline=False,ending=True,ai_window=2):
+def audition(bars,seed,ensemble,bpm,curve,model=None,baseline=False,ending=True,ai_window=2,fragmented=False):
     programs=select_programs(ensemble)
-    composer=Composer(seed,programs,bpm) if baseline else AdaptiveComposer(seed,programs,bpm)
+    composer=Composer(seed,programs,bpm) if baseline else AdaptiveComposer(seed,programs,bpm,lyrical=not fragmented)
     if ai_window not in (1,2,4):raise ValueError('AI window must be 1, 2 or 4 bars')
     notes=[];trace=[];history=();clock=0.;duration=240/bpm
     block=();block_start=0
@@ -67,6 +68,7 @@ def audition(bars,seed,ensemble,bpm,curve,model=None,baseline=False,ending=True,
         row={'bar':i+1,'intent':asdict(v),'chords':composer.last_harmony} if baseline else dict(composer.last_trace[-1])
         row.update(model_proposal_notes=len(ideas),model_used=composer.used_model,notes=len(played))
         trace.append(row);clock+=duration
+    if not baseline and not fragmented:notes=list(connect_score(notes,trace,bpm))
     return notes,trace,composer.tonal()
 
 def performance_controls(notes,trace,bpm):
@@ -106,6 +108,7 @@ def main():
     p.add_argument('--ai-window',type=int,choices=(1,2,4),default=2)
     p.add_argument('--static-mix',action='store_true',help='disable phrase CC expression and stereo placement')
     p.add_argument('--baseline',action='store_true')
+    p.add_argument('--fragmented',action='store_true',help='compare previous Adaptive phrasing without lyrical planning or ties')
     p.add_argument('--open-ended',action='store_true')
     p.add_argument('--device',choices=('cpu','mps'),default='cpu')
     p.add_argument('--soundfont',type=Path)
@@ -116,12 +119,12 @@ def main():
     if a.ai:
         from models import Anticipatory
         model=Anticipatory(a.device,cpu_threads=2)
-    notes,trace,key=audition(a.bars,a.seed,a.ensemble,a.bpm,a.curve,model,a.baseline,not a.open_ended,a.ai_window)
+    notes,trace,key=audition(a.bars,a.seed,a.ensemble,a.bpm,a.curve,model,a.baseline,not a.open_ended,a.ai_window,a.fragmented)
     controls=() if a.static_mix or a.baseline else performance_controls(notes,trace,a.bpm)
     a.output.parent.mkdir(parents=True,exist_ok=True)
     mid=a.output.with_suffix('.mid');write_midi(mid,notes,a.bpm,controls=controls)
     meta={'seed':a.seed,'bpm':a.bpm,'curve':a.curve,'ensemble':a.ensemble,'key':key,'ai':a.ai,'baseline':a.baseline,
-          'bars':trace,'notes':[asdict(n) for n in notes],'controls':controls,'ai_window':a.ai_window,'static_mix':a.static_mix or a.baseline}
+          'bars':trace,'notes':[asdict(n) for n in notes],'melody_metrics':melody_metrics(notes,trace,a.bpm),'fragmented':a.fragmented,'controls':controls,'ai_window':a.ai_window,'static_mix':a.static_mix or a.baseline}
     a.output.with_suffix('.json').write_text(json.dumps(meta,indent=2),encoding='utf8')
     if a.soundfont:
         meta['audio']=render(mid,a.output.with_suffix('.wav'),a.soundfont)

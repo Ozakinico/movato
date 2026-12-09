@@ -138,3 +138,4 @@ READY後は手を任意の高さで軽く4回上下。相対変位（肩幅の8.
 `python audition_adaptive.py --bars 24 --curve expansive --seed 42 --ai --soundfont ~/movato-sounds/generaluser.sf2 --output auditions/adaptive-ai`。`--ai`なしで作曲器単体、`--baseline`で旧Coherent。`--curve intimate/rhythmic/suspended`で独立した入力軌跡を比較。`--open-ended`で試聴用の明示終結を無効化。ライブ標準はまだ変更しない。
 
 AIの既定生成窓は2小節（--ai-window 1/2/4）、--static-mixでCC11/パンを無効にできる。旧baselineは従来の静的ミックス。
+旋律接続改善版は同じ audition_adaptive.py で標準有効。`--fragmented` で直前のAdaptiveと同一条件比較。出力JSONにmelody_metricsを保存。まず16小節程度で評価し、楽曲の長期構成は24小節以上で評価。

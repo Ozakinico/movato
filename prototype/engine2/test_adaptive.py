@@ -116,3 +116,38 @@ class AdaptiveTests(unittest.TestCase):
             messages=[msg for track in mido.MidiFile(path).tracks for msg in track]
             self.assertTrue(any(msg.type=='control_change' and msg.control==11 for msg in messages))
             self.assertEqual(len(read_midi(path)),len(ns))
+
+    def test_lyrical_foreground_is_connected_not_just_more_notes(self):
+        from lyric import melody_metrics
+        for seed in (7,42,43):
+            old,oldtrace,_=audition(16,seed,'orchestral',108,'intimate',fragmented=True)
+            new,trace,_=audition(16,seed,'orchestral',108,'intimate')
+            a=melody_metrics(old,oldtrace,108);b=melody_metrics(new,trace,108)
+            self.assertGreaterEqual(b['median_beats'],a['median_beats'])
+            self.assertGreaterEqual(b['held_fraction'],a['held_fraction'])
+            self.assertLessEqual(b['short_fraction'],a['short_fraction'])
+    def test_ties_protect_explicit_notes_and_phrase_boundary(self):
+        from lyric import connect_score
+        trace=[dict(phrase=1,roles={40:'lead'},palette=dict(flow=.8,articulation=.2)),
+               dict(phrase=1,roles={40:'lead'},palette=dict(flow=.8,articulation=.2)),
+               dict(phrase=2,roles={40:'lead'},palette=dict(flow=.8,articulation=.2))]
+        notes=[Event(0,1.98,60,40),Event(2,1.98,60,40),Event(4,1,60,40),
+               Event(0,.1,72,40,80,True)]
+        out=connect_score(notes,trace,120)
+        self.assertTrue(any(n.start==0 and n.pitch==60 and n.duration>3.9 for n in out))
+        self.assertIn(notes[-1],out)
+        self.assertIn(notes[2],out)
+    def test_short_articulation_remains_available(self):
+        from lyric import melody_metrics
+        n,t,_=audition(16,42,'electronic',108,'rhythmic')
+        m=melody_metrics(n,t,108)
+        self.assertGreater(m['short_fraction'],0)
+    def test_lyric_line_has_no_collision_on_bar_boundaries(self):
+        from lyric import connect_score
+        from midi_io import write_midi
+        from pathlib import Path
+        import tempfile
+        with tempfile.TemporaryDirectory() as td:
+            for curve in ('intimate','expansive','suspended','rhythmic'):
+                ns,_,_=audition(24,42,'orchestral',108,curve)
+                write_midi(Path(td)/f'{curve}.mid',ns,108)
