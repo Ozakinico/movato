@@ -65,7 +65,7 @@ class Fallback:
 
 def generate(model,req,seed,programs):
     from arrangement import arrange
-    from performance import shape_performance
+    from performance import shape_performance,fit_phrase
     raw=model.generate(req.seconds,seed,profile=req.intent.profile,bpm=req.intent.bpm,
         programs=programs,locked=req.theme,tonal=req.tonal,history=req.history,history_seconds=req.history_seconds,
         register=req.intent.register,articulation=req.intent.articulation,
@@ -76,7 +76,7 @@ def generate(model,req,seed,programs):
     anchors=set(req.theme)
     shaped=shape_performance([replace(n,locked=True) if n in anchors else n for n in arranged],
         req.intent.bpm,req.intent.profile,req.intent.swing)
-    return [replace(n,locked=False) if n.locked and replace(n,locked=False) in anchors else n for n in shaped]
+    return fit_phrase([replace(n,locked=False) if n.locked and replace(n,locked=False) in anchors else n for n in shaped],req.seconds)
 
 
 def main():
@@ -307,7 +307,7 @@ def main():
                 v=controller.intent
                 lines=[f"movato / live engine2  {controller.state}  {len(controller.taps)}/4",
                     f"BPM {v.bpm:.1f} | {v.profile} | energy {v.energy:.2f} | register {v.register:.2f}",
-                    f"Input {controller.mode} / {'melody' if auto_melody else 'conducting' if controller.conducting else 'drums'}",
+                    f"Input {controller.mode} / {'melody' if controller.mode=='melody' or (controller.mode=='auto' and auto_melody) else 'conducting' if controller.mode=='conduct' or (controller.mode=='auto' and controller.conducting) else 'drums'}",
                     f"Model {model_status} | AI {planner.model_phrases} | fallback {planner.fallback_phrases}",
                     f"Playing {planner.active_at(now).source if planner.active_at(now) else '-'} | flags {audio.flags} | late {audio.scheduler.late}",
                     f"Audio {a.quality} | callback {100*audio.callback_load:.0f}% | peak {audio.synth.peak:.2f}",

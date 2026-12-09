@@ -55,3 +55,20 @@ def shape_performance(notes,bpm,profile="balanced",swing=0.):
                     new=shifted
         result.append(new)
     return sorted(result,key=lambda n:(n.start,n.program,n.pitch))
+
+
+def fit_phrase(notes,seconds):
+    """Fit generated notes into a committed phrase after groove shaping.
+    Human locks cannot be altered by this operation; incompatible locks fail loudly.
+    """
+    if not math.isfinite(seconds) or seconds<=0:
+        raise ValueError("invalid phrase duration")
+    result=[]
+    for n in notes:
+        if n.locked:
+            if n.end>seconds+1e-9:
+                raise ValueError("locked note extends beyond the phrase")
+            result.append(n)
+        elif n.start<seconds:
+            result.append(replace(n,duration=min(n.duration,seconds-n.start)))
+    return result
