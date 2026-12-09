@@ -149,3 +149,4 @@ D20: score_core, metrical_rhythm, score_export, audition_score と9件の構造�
 D21: tonal_score.py、楽節単位和声候補と旋律の合同評価、弱拍非和声音の順次解決、半終止/V–I、低音＋内声2、同一旋律ソロ/和声比較。明示シンコペーションタイ、テンポ変更をまたぐ発音gate、MIDI key signature位置修正、7件のテスト。
 
 D21検証修正: 230テスト中1件失敗（0.104msのtick丸め差）を検出。MIDI/秒イベントのnote-off計算を共通化し、1tick以内の許容差へ修正。可変テンポと調号位置のテストを追加。
+D22: expectation.py / expectant_score.py、期待候補評価、関連リズム・実現音程、可変和声リズム、非和声音の解決、終止、AI音程prior比較、6テスト追加。
