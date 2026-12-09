@@ -135,7 +135,7 @@ def render_voice(score,voice,*,expressive=True):
         last_start=score.tempo.seconds(last.start)
         stop=score.tempo.seconds(end)
         if expressive:
-            stop=last_start+(stop-last_start)*gate(last.articulation)
+            stop=score.tempo.seconds(last.start+round(last.duration*gate(last.articulation)))
         notes.append(Event(start,stop-start,first.pitch,voice.program,first.velocity,first.locked))
     return tuple(notes)
 

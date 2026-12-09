@@ -11,3 +11,8 @@ Score, Meter, TempoMap, Voice, Symbol。拍位置、強弱の階層、音価・�
 ## 試聴
 `python audition_score.py --bars 8 --bpm 108 --seed 42 --soundfont ~/movato-sounds/generaluser.sf2 --output auditions/score-rhythm`
 通常MIDI/WAV、メトロノーム付きMIDI/WAV、MusicXML、JSONを出力。MusicXMLをMuseScore等で確認できる（表示確認は未実施）。--meter 2/3/4、--density、--flow、--rest、--syncopation 0–1。音楽性は試聴で評価する。自動テストは構造検証。
+
+## Phase 03–05 / 調性・旋律・和声・楽節の初期試作
+`tonal_score.py` は楽譜リズムを確定した上で、複数の機能和声候補を楽節単位で生成し、旋律候補と合わせて選択する。初期は1小節1和音、長調/短調、短調の長三和音V、前半の半終止・後半のV–Iと主音終結（全ての楽曲に強制しない評価用構成）。強位置・長音・終止は和声音を優先し、弱位置の経過音・刺繍音は前後和声音への順次進行を必須とする。低音と二つの内声は独立チャンネルで完全三和音・音域順・移動量を評価。高度な対位法、転回形、転調、掛留/倚音、可変和声リズム、複数楽節の主題記憶、AI、ライブ統合は未完了。Phase 03–05の受入ではなく初期実装。
+
+`--stage melody` は旋律のみ、`--stage harmony` は同じ旋律＋三声伴奏。`--key C --mode major`、`--program 0`。同じseedと条件では両者の旋律は完全一致する。シンコペーションは明示タイで記譜し発音は一回。

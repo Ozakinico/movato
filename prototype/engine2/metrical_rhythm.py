@@ -5,7 +5,7 @@ rhythm. Syncopation is a deliberate opt-in operation, not a rounding accident.
 """
 from dataclasses import dataclass,replace
 import math,random
-from score_core import Meter,PPQ,VALUES,Symbol,Voice
+from score_core import Meter,PPQ,VALUES,Symbol,Voice,split_value
 
 @dataclass(frozen=True)
 class RhythmIntent:
@@ -118,6 +118,17 @@ class RhythmComposer:
             out.append(pattern)
         return tuple(out)
 
+def slot_symbols(start,slot,pitch,meter,velocity,articulation,role):
+    # Explicit tie across the stronger beat for syncopation. Keep the
+    # notated accent and original attack time; do not reattack on the beat.
+    pieces=((start,slot.duration),)
+    if slot.intent=='syncopation' and pitch is not None:
+        boundary=(start//PPQ+1)*PPQ
+        if start<boundary<start+slot.duration:
+            pieces=split_value(start,boundary-start,meter)+split_value(boundary,start+slot.duration-boundary,meter)
+    return tuple(Symbol(t,d,pitch,velocity,articulation,tie_in=i>0,tie_out=i<len(pieces)-1,
+        role=role,intent=slot.intent) for i,(t,d) in enumerate(pieces))
+
 def rhythm_voice(patterns,meter,program=0,pitch=60,flow=.72):
     symbols=[]
     for bar,slots in enumerate(patterns):
@@ -127,6 +138,5 @@ def rhythm_voice(patterns,meter,program=0,pitch=60,flow=.72):
             vel=65+weight*5
             if s.intent=='syncopation':vel+=8
             art='legato' if flow>.65 else 'normal' if flow>.42 else 'staccato'
-            symbols.append(Symbol(t,s.duration,None if s.rest else pitch,vel,art,
-                role='pulse',intent=s.intent))
+            symbols.extend(slot_symbols(t,s,None if s.rest else pitch,meter,vel,art,'pulse'))
     return Voice('rhythm',program,tuple(symbols))

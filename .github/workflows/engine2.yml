@@ -38,6 +38,9 @@ jobs:
       - run: python audition_melody.py --bars 12 --seed 42 --previous --output auditions/melody-previous
       - run: python audition_score.py --bars 8 --seed 42 --output auditions/score-rhythm
       - run: python audition_score.py --bars 8 --meter 3 --seed 43 --syncopation .65 --output auditions/score-rhythm-3
+      - run: python audition_score.py --stage melody --bars 8 --seed 42 --output auditions/score-melody
+      - run: python audition_score.py --stage harmony --bars 8 --seed 42 --output auditions/score-harmony
+      - run: python audition_score.py --stage harmony --bars 8 --seed 43 --key A --mode minor --output auditions/score-minor
       - uses: actions/upload-artifact@v4
         with:
           name: form-${{ matrix.os }}

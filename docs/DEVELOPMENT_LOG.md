@@ -145,3 +145,5 @@ D19: PhraseComposer、単旋律試聴、複数候補評価、複数AI素材、�
 
 Phrase-first初期Linux検証（AIなし、seed42、12小節）: 旧主旋律の5半音以上23.8%/広いジグザグ35.0%に対し、新0%/0%。ただし初期新の中央値音価0.97拍、旧1.94拍で短音再発懸念。二小節のリズム配分と実際の応答音程の評価を強化し、長音比率のテストを追加。数値は魅力を保証しない。
 D20: score_core, metrical_rhythm, score_export, audition_score と9件の構造テスト。整数tick、拍節、明示休符・タイ、演奏gate分離、MIDI tempo/meter、MusicXML、診断クリック、既存互換維持。実機聴感未評価。
+
+D21: tonal_score.py、楽節単位和声候補と旋律の合同評価、弱拍非和声音の順次解決、半終止/V–I、低音＋内声2、同一旋律ソロ/和声比較。明示シンコペーションタイ、テンポ変更をまたぐ発音gate、MIDI key signature位置修正、7件のテスト。

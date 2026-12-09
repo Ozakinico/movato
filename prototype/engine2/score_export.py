@@ -17,13 +17,13 @@ def write_score_midi(path,score,*,click=False,expressive=True):
     mid=mido.MidiFile(type=1,ticks_per_beat=PPQ)
     meta=mido.MidiTrack();mid.tracks.append(meta)
     meta.append(mido.MetaMessage('time_signature',numerator=score.meter.numerator,denominator=score.meter.denominator,time=0))
+    key=score.key+('m' if score.mode=='minor' else '')
+    try:meta.append(mido.MetaMessage('key_signature',key=key,time=0))
+    except ValueError:pass
     prev=0
     for point in score.tempo.points:
         meta.append(mido.MetaMessage('set_tempo',tempo=mido.bpm2tempo(point.bpm),time=point.tick-prev))
         prev=point.tick
-    key=score.key+('m' if score.mode=='minor' else '')
-    try:meta.append(mido.MetaMessage('key_signature',key=key,time=0))
-    except ValueError:pass
     meta.append(mido.MetaMessage('end_of_track',time=score.ticks-prev))
     def emit(track,channel,events):
         last=0
@@ -131,13 +131,14 @@ def score_json(score):
             s.update(measure=bar,beat=str(beat),metrical_weight=score.meter.weight(s['start']),note_type=VALUES[s['duration']][0],dots=VALUES[s['duration']][1])
     return d
 
-def save_score(base,score,soundfont=None):
+def save_score(base,score,soundfont=None,*,analysis=None):
     from export_take import render
     base=Path(base);base.parent.mkdir(parents=True,exist_ok=True)
     midi=base.with_suffix('.mid');click=base.with_suffix('.click.mid')
     write_score_midi(midi,score);write_score_midi(click,score,click=True)
     write_musicxml(base.with_suffix('.musicxml'),score)
     data=score_json(score)
+    if analysis is not None:data['analysis']=analysis
     path=base.with_suffix('.json');path.write_text(json.dumps(data,indent=2),encoding='utf8')
     if soundfont:
         data['audio']={'music':render(midi,base.with_suffix('.wav'),soundfont),
