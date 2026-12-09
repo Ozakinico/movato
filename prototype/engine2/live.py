@@ -13,6 +13,8 @@ from live_audio import LiveAudio
 from playing import plan_playing,ExpressionThrottle
 from collections import Counter
 from ensembles import PRESETS,select_programs,melody_pitch
+from motion import MotionTracker,EndingGesture
+from composition import Director,weave_theme
 
 # Preserve and reuse ONLY the motion probe and fallback from movato, not melo.
 PHASE1=Path(__file__).resolve().parent.parent/"phase1"
@@ -44,10 +46,10 @@ def generate(model,req,seed,programs):
     from arrangement import arrange
     from performance import shape_performance
     raw=model.generate(req.seconds,seed,profile=req.intent.profile,bpm=req.intent.bpm,
-        programs=programs,history=req.history,history_seconds=req.history_seconds,
+        programs=programs,locked=req.theme,history=req.history,history_seconds=req.history_seconds,
         register=req.intent.register,articulation=req.intent.articulation,
         tension=req.intent.tension,max_events=160)
-    return shape_performance(arrange(raw,(),req.intent.profile,max_programs=len(programs)),
+    return shape_performance(weave_theme(raw,req.theme,req.intent.profile,len(programs)) if req.theme else arrange(raw,(),req.intent.profile,max_programs=len(programs)),
         req.intent.bpm,req.intent.profile,req.intent.swing)
 
 
@@ -63,6 +65,9 @@ def main():
     p.add_argument("--fallback-only",action="store_true")
     p.add_argument("--keyboard",action="store_true")
     p.add_argument("--camera",type=int,default=0)
+    p.add_argument("--motion",choices=("lite","full","heavy"),default="full")
+    p.add_argument("--no-hands",action="store_true")
+    p.add_argument("--camera-height",type=int,choices=(480,720,1080),default=720)
     p.add_argument("--seed",type=int,default=42)
     p.add_argument("--bpm",type=float,default=108.)
     p.add_argument("--bars",type=int,choices=(1,2,4),default=1)
@@ -86,6 +91,13 @@ def main():
     import numpy as np
     controller=Controller(a.bpm)
     planner=Planner(a.bars)
+    director=Director(a.programs)
+    ending=EndingGesture()
+    end_started=None
+    tail_until=None
+    rearm_block=False
+    motion_ms=(0.,0.)
+    hand_count=0
     fallback=Fallback(a.seed,a.programs)
     worker=ThreadPoolExecutor(max_workers=1)
     model=None
@@ -112,23 +124,65 @@ def main():
             cap=cv2.VideoCapture(a.camera)
             if not cap.isOpened():
                 raise RuntimeError("Cannot open camera; check camera permission")
-            cap.set(cv2.CAP_PROP_FRAME_WIDTH,640)
-            cap.set(cv2.CAP_PROP_FRAME_HEIGHT,480)
-            pose=mp.solutions.pose.Pose(model_complexity=0,min_detection_confidence=.6,min_tracking_confidence=.6)
+            cap.set(cv2.CAP_PROP_FRAME_WIDTH,{480:640,720:1280,1080:1920}[a.camera_height])
+            cap.set(cv2.CAP_PROP_FRAME_HEIGHT,a.camera_height)
+            pose=MotionTracker(mp,a.motion,not a.no_hands)
         with LiveAudio(a.soundfont,audio_programs,a.rate,a.block,quality=a.quality,patches=patches,sfizz_lib=a.sfizz_lib,max_sfz=a.max_sfz) as audio:
             log.append({"audio_quality":a.quality,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
+            def prepare_end(now):
+                nonlocal end_started
+                if controller.state!="PERFORMING" or end_started is not None:
+                    return
+                end_started=now
+                # Release ordinary accompaniment and queue a short tonal landing.
+                # Cutoff can cancel it before it starts or at any point during it.
+                audio.release()
+                planner.reset()
+                controller.state="ENDING"
+                director.state="ending"
+                for item in plan_playing(director.close_notes(controller.intent),controller.intent,patches):
+                    audio.schedule(now+.08,item.note,item.style)
+                log.append({"ending":"prepare","time":now})
+            def finish_end(now):
+                nonlocal end_started,tail_until,rearm_block
+                if controller.state not in ("ENDING","PERFORMING"):
+                    return
+                audio.release()
+                planner.reset()
+                end_started=None
+                tail_until=now+1.5
+                rearm_block=True
+                controller.state="RELEASING"
+                ending.reset()
+                log.append({"ending":"cutoff","time":now})
+            def cancel_end(now):
+                nonlocal end_started
+                if controller.state!="ENDING":
+                    return
+                audio.release()
+                planner.begin(now+.10)
+                controller.state="PERFORMING"
+                director.state="develop"
+                end_started=None
+                ending.reset()
+                log.append({"ending":"cancel","time":now})
             while True:
                 hits=[]
+                gesture=()
+                ready=False
                 now=time.monotonic()
                 if a.keyboard:
                     image=np.zeros((480,640,3),dtype=np.uint8)
-                    controller.update(now,True)
+                    if controller.state not in ("ENDING","RELEASING"):
+                        controller.update(now,True)
                 else:
                     ok,image=cap.read()
                     now=time.monotonic()
                     if not ok:
                         break
-                    lm_result=pose.process(cv2.cvtColor(image,cv2.COLOR_BGR2RGB))
+                    lm_result,hand_result,hands,pose_ms,hand_ms=pose.process(cv2.cvtColor(image,cv2.COLOR_BGR2RGB),now)
+                    motion_ms=(pose_ms,hand_ms)
+                    hand_count=len(hands)
                     lm=lm_result.pose_landmarks.landmark if lm_result.pose_landmarks else None
                     tracked=bool(lm and all(lm[i].visibility>=.65 for i in (11,12,15,16)))
                     ready=gate=False
@@ -138,7 +192,8 @@ def main():
                         sy=(lm[11].y+lm[12].y)/2
                         sx=(lm[11].x+lm[12].x)/2
                         # Mirror camera horizontal axis; chromatic pitch, explicit trigger.
-                        melody_position=clamp(.5+(sx-lm[16].x)/(3*scale))
+                        finger_x=hands["right"].index[0]/(image.shape[1]/image.shape[0]) if "right" in hands else lm[16].x
+                        melody_position=clamp(.5+(sx-finger_x)/(3*scale))
                         ready=lm[15].y<sy-.05*scale and lm[16].y<sy-.05*scale
                         gate=lm[15].y<sy-.2*scale and abs(lm[15].x-lm[11].x)>.55*scale
                         for hand,detector,i in (("right",right,16),("left",left,15)):
@@ -150,12 +205,37 @@ def main():
                         if now>=hold_until:
                             spread=clamp((abs(lm[15].x-lm[16].x)/scale-.8)/2.5)
                             height=clamp(.5+(sy-(lm[15].y+lm[16].y)/2)/scale*.45)
-                        mp.solutions.drawing_utils.draw_landmarks(image,lm_result.pose_landmarks,mp.solutions.pose.POSE_CONNECTIONS)
+                        if controller.state in ("PERFORMING","ENDING"):
+                            both=len(hands)==2
+                            gesture=ending.update(now,both,abs(lm[15].x-lm[16].x)/scale,
+                                hands["left"].openness if both else 0.,hands["right"].openness if both else 0.,
+                                level=all(abs(lm[i].y-sy)<1.1*scale for i in (15,16)))
+                        if controller.state=="PERFORMING" and gate and "right" in hands and not hits:
+                            v=controller.intent
+                            controller.intent=replace(v,articulation=.9*v.articulation+.1*(1-hands["right"].openness))
+                        pose.draw(image,lm_result,hand_result)
                     else:
                         right.update(now,0,False)
                         left.update(now,0,False)
-                    controller.update(now,tracked,ready,spread,height,gate)
+                    if not tracked and controller.state=="ENDING":
+                        gesture=ending.update(now,False,0.,0.,0.)
+                    if rearm_block and tracked and not ready:
+                        rearm_block=False
+                    if controller.state not in ("ENDING","RELEASING"):
+                        controller.update(now,tracked,ready and not rearm_block,spread,height,gate)
                     image=cv2.flip(image,1)
+                if "prepare" in gesture:
+                    prepare_end(now)
+                if "cutoff" in gesture:
+                    finish_end(now)
+                if "cancel" in gesture or (end_started is not None and now-end_started>3.5):
+                    cancel_end(now)
+                if tail_until is not None and now>=tail_until:
+                    audio.reset()
+                    controller.reset()
+                    director.reset()
+                    expression.reset()
+                    tail_until=None
                 if loading is not None and loading.done():
                     try:
                         model=loading.result()
@@ -179,6 +259,8 @@ def main():
                     future=None
                     pending_req=None
                 def hit(hand,strength):
+                    if controller.state in ("ENDING","RELEASING"):
+                        return
                     result=controller.hit(now,hand)
                     if result in ("kick","snare"):
                         pitch=36 if result=="kick" else 38
@@ -197,8 +279,9 @@ def main():
                 # Right-hand count has precedence when both downstrokes are seen together.
                 if controller.state=="ARMED" and any(h=="right" for h,_ in hits):
                     hits=[item for item in hits if item[0]=="right"]
-                for hand,strength in hits:
-                    hit(hand,strength)
+                if not gesture and controller.state not in ("ENDING","RELEASING"):
+                    for hand,strength in hits:
+                        hit(hand,strength)
                 # Schedule the first phrase as soon as cue becomes committed, but never
                 # before its deadline. Tracking loss before the cue cancels the queue.
                 if controller.state in ("SCHEDULED","PERFORMING"):
@@ -207,7 +290,12 @@ def main():
                         fallback=Fallback(a.seed,a.programs)
                     if planner.due(now):
                         phrase=planner.take(now,controller.intent,fallback)
-                        played=plan_playing(phrase.notes,phrase.intent,patches)
+                        theme=director.recall(phrase.intent,phrase.seconds) if phrase.source=="fallback" else ()
+                        notes=weave_theme(phrase.notes,theme,phrase.intent.profile,len(a.programs)) if theme else phrase.notes
+                        played=plan_playing(notes,phrase.intent,patches)
+                        if theme or (phrase.request and phrase.request.theme):
+                            director.returned()
+                        director.observe(tuple(x.note for x in played),phrase.intent,a.bars)
                         for item in played:
                             n=item.note
                             audio.schedule(phrase.origin+n.start,n,item.style)
@@ -219,6 +307,8 @@ def main():
                     if model is not None and future is None and time.monotonic()>=retry_at:
                         req=planner.request(controller.intent)
                         if req is not None:
+                            req=replace(req,theme=director.recall(req.intent,req.seconds))
+                            planner.pending=req
                             pending_req=req
                             future=worker.submit(generate,model,req,(a.seed+req.sequence)%2**32,tuple(a.programs))
                             model_status="generating"
@@ -227,7 +317,7 @@ def main():
                         values=expression.update(now,controller.intent)
                         if values is not None:
                             audio.expression(values,exclude=(a.direct_program,))
-                elif planner.boundary is not None:
+                elif planner.boundary is not None and controller.state not in ("ENDING","RELEASING"):
                     planner.reset()
                     audio.reset()
                     expression.reset()
@@ -238,9 +328,11 @@ def main():
                     f"Model {model_status} | AI {planner.model_phrases} | fallback {planner.fallback_phrases}",
                     f"Playing {planner.current.source if planner.current else '-'} | flags {audio.flags} | late {audio.scheduler.late}",
                     f"Audio {a.quality} | callback {100*audio.callback_load:.0f}% | peak {audio.synth.peak:.2f}",
+                    f"Motion {a.motion} | hands {hand_count}/2 | pose {motion_ms[0]:.0f}ms hand {motion_ms[1]:.0f}ms",
+                    f"Form {director.state} | bars {director.bars} | theme {director.theme is not None} | E prepare X release",
                     "A arm | SPACE kick/count | S snare/left cue | C roles | R reset | Q quit" if a.keyboard else
                     "Raise hands; 4 right taps OR left downbeat | C roles | R reset | Q quit"]
-                cv2.rectangle(image,(0,0),(image.shape[1],180),(22,22,22),-1)
+                cv2.rectangle(image,(0,0),(image.shape[1],230),(22,22,22),-1)
                 for i,line in enumerate(lines):
                     cv2.putText(image,line,(8,20+25*i),cv2.FONT_HERSHEY_SIMPLEX,.45,(238,238,238),1,cv2.LINE_AA)
                 cv2.imshow("movato / integrated live",image)
@@ -248,8 +340,16 @@ def main():
                 if key in (ord("q"),27):
                     log.append({"audio_flags":audio.flags,"callback_peak":audio.callback_peak,"audio_peak":audio.synth.peak,"clipped_blocks":audio.synth.clipped_blocks,"articulation_switches":audio.synth.switches,"deferred_switches":audio.synth.deferred_switches,"late_events":audio.scheduler.late})
                     break
+                if key==ord("e"):
+                    if controller.state=="ENDING": cancel_end(time.monotonic())
+                    else: prepare_end(time.monotonic())
+                if key==ord("x"):
+                    finish_end(time.monotonic())
                 if key==ord("r"):
                     controller.reset()
+                    director.reset()
+                    ending.reset()
+                    end_started=tail_until=None
                     planner.reset()
                     audio.reset()
                     expression.reset()
@@ -264,6 +364,7 @@ def main():
                     now=time.monotonic()
                     controller.tick(now)
                     if key==ord("a"):
+                        rearm_block=False
                         controller.arm(now)
                     if key==32:
                         hit("right",.8)

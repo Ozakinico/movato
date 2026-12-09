@@ -1,0 +1,133 @@
+"""Bounded musical memory; adaptive sections and thematic return.
+No planned song duration or automatically triggered ending."""
+from dataclasses import dataclass,replace
+from events import Event
+
+MAJOR=(1.,-.28,.35,-.25,.65,.3,-.35,.85,-.25,.45,-.18,.35)
+MINOR=(1.,-.28,.35,.65,-.25,.35,-.35,.85,.45,-.25,.3,.1)
+
+@dataclass(frozen=True)
+class Theme:
+    notes: tuple
+    program: int
+
+class Director:
+    def __init__(self,programs):
+        self.programs=tuple(programs)
+        self.reset()
+    def reset(self):
+        self.theme=None
+        self.hist=[0.]*12
+        self.last=()
+        self.bars=0
+        self.last_return=0
+        self.state="introduction"
+        self.energy=None
+        self.peak=0.
+    def tonal(self):
+        total=sum(self.hist)
+        if total<2:
+            return None
+        scores=sorted(((sum(self.hist[p]*profile[(p-root)%12] for p in range(12))/total,root,mode)
+                       for root in range(12) for mode,profile in (("major",MAJOR),("minor",MINOR))),reverse=True)
+        score,root,mode=scores[0]
+        if sum(v>.12 for v in self.hist)<4 or score-scores[1][0]<.055:
+            return None
+        return root,mode
+    def observe(self,notes,intent,bars=1):
+        ns=tuple(n for n in notes if n.program!=128)
+        self.last=ns
+        self.hist=[x*.94 for x in self.hist]
+        for n in ns:
+            self.hist[n.pitch%12]+=min(2.,n.duration*intent.bpm/60)*(.5+n.velocity/127)
+        self.bars+=bars
+        prev=intent.energy if self.energy is None else self.energy
+        self.energy=prev*.65+intent.energy*.35
+        self.peak=max(self.peak*.97,self.energy)
+        if self.bars<=2:
+            self.state="introduction"
+        elif intent.energy-prev>.18:
+            self.state="build"
+        elif self.energy>.72:
+            self.state="climax"
+        elif prev-intent.energy>.18:
+            self.state="contrast"
+        elif self.peak-self.energy>.23:
+            self.state="resolve"
+        else:
+            self.state="develop" if self.theme else "establish"
+        if self.theme is None:
+            for p in self.programs:
+                by_onset={}
+                for n in ns:
+                    if n.program==p:
+                        key=round(n.start/.035)
+                        if key not in by_onset or n.pitch>by_onset[key].pitch:
+                            by_onset[key]=n
+                seq=sorted(by_onset.values(),key=lambda n:n.start)[:6]
+                if len(seq)>=3 and len({n.pitch for n in seq})>=3:
+                    beat=60/intent.bpm
+                    start=seq[0].start
+                    motif=[]
+                    for i,n in enumerate(seq):
+                        length=min(n.duration/beat,2.)
+                        if i+1<len(seq):
+                            length=min(length,(seq[i+1].start-n.start)/beat)
+                        motif.append(((n.start-start)/beat,length,n.pitch,n.velocity))
+                    self.theme=Theme(tuple(motif),p)
+                    self.last_return=self.bars
+                    break
+    def recall(self,intent,seconds):
+        if self.theme is None or self.bars-self.last_return<4 or self.state in ("contrast","climax","build"):
+            return ()
+        beat=60/intent.bpm
+        shift=12 if intent.register>.82 else -12 if intent.register<.18 else 0
+        factor=.85 if intent.articulation>.75 else 1.
+        result=[]
+        for t,d,p,v in self.theme.notes:
+            start=t*beat
+            if start>=seconds-.06:
+                break
+            pitch=p+shift
+            if not 0<=pitch<=127: pitch=p
+            result.append(Event(start,min(d*beat*factor,seconds-start),pitch,self.theme.program,
+                min(127,max(1,round(v*(.82+.35*intent.energy))))))
+        return tuple(result) if len(result)>=3 else ()
+    def returned(self):
+        self.last_return=self.bars
+    def close_notes(self,intent,duration=3.6):
+        if not self.last:
+            return ()
+        tonal=self.tonal()
+        last_end=max(n.end for n in self.last)
+        tail=[n for n in self.last if n.end>=last_end-.35]
+        lead,bass=self.programs[:2]
+        recent=max(tail,key=lambda n:(n.program==lead,n.end,n.pitch))
+        if tonal:
+            root,mode=tonal
+            pcs=(root,(root+(4 if mode=="major" else 3))%12,(root+7)%12)
+        else:
+            root=min(tail,key=lambda n:n.pitch).pitch%12
+            pcs=tuple(dict.fromkeys([root]+[n.pitch%12 for n in sorted(tail,key=lambda n:-n.velocity)]))[:3]
+        target=min((p for p in range(48,85) if p%12 in pcs),key=lambda p:abs(p-recent.pitch))
+        low=min((p for p in range(33,55) if p%12==root),key=lambda p:abs(p-43))
+        v=round(50+32*intent.energy)
+        out=[Event(0,duration,target,lead,v),Event(0,duration,low,bass,max(1,v-12))]
+        if len(self.programs)>2 and len(pcs)>1:
+            inner=min((p for p in range(48,73) if p%12 in pcs and p%12!=target%12),key=lambda p:abs(p-60),default=None)
+            if inner is not None:
+                out.append(Event(0,duration,inner,self.programs[2],max(1,v-20)))
+        return tuple(out)
+
+def weave_theme(notes,theme,profile,max_programs=6):
+    if not theme:
+        return tuple(notes)
+    from arrangement import arrange
+    # Theme constraints are generated, not user input. Preserve actual user locks.
+    actual=tuple(n for n in notes if n.locked)
+    free=tuple(n for n in notes if not n.locked)
+    from arrangement import duplicate
+    motif=tuple(n for n in theme if not any(duplicate(n,x) for x in actual))
+    kept=arrange(free,actual+motif,profile,max_programs)
+    return tuple(replace(n,locked=False) if n.locked and not any(
+        (x.start,x.pitch,x.program)==(n.start,n.pitch,n.program) for x in actual) else n for n in kept)

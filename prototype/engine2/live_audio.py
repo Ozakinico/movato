@@ -27,6 +27,10 @@ class Scheduler:
         self.epoch+=1
         self.commands.put(("reset",self.epoch))
 
+    def release(self):
+        self.epoch+=1
+        self.commands.put(("release",self.epoch))
+
     def note(self,at,duration,pitch,program,velocity,style=None):
         if program not in self.channels or duration<=0:
             return
@@ -50,6 +54,11 @@ class Scheduler:
                     synth.all_sounds_off(ch)
                 if hasattr(synth,"reset_room"):
                     synth.reset_room()
+            elif cmd[0]=="release":
+                self.events.clear()
+                for ch,pitch in self.active:
+                    synth.noteoff(ch,pitch)
+                self.active.clear()
             elif cmd[0]=="cc":
                 _,epoch,ch,number,value=cmd
                 if epoch==self.epoch:
@@ -141,6 +150,9 @@ class LiveAudio:
 
     def reset(self):
         self.scheduler.reset()
+
+    def release(self):
+        self.scheduler.release()
 
     def __enter__(self):
         self.stream.start()

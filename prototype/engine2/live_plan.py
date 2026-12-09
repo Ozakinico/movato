@@ -12,6 +12,7 @@ class Request:
     seconds: float
     history: tuple
     history_seconds: float
+    theme: tuple=()
 
 
 @dataclass(frozen=True)
