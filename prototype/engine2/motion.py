@@ -82,6 +82,7 @@ class EndingGesture:
         self.last=None
         self.open_since=None
         self.anchor=None
+        self.armed=False
         self.prepared=None
         self.closed_since=None
     def update(self,now,valid,spread,left,right,level=True):
@@ -101,12 +102,17 @@ class EndingGesture:
                     self.open_since=now
                     self.anchor=spread
                 self.anchor=max(self.anchor,spread)
+                if now-self.open_since>=.25:
+                    self.armed=True
+            elif not self.armed:
+                self.open_since=self.anchor=None
+                return ()
             if self.open_since is None:
                 return ()
             if now-self.open_since>2.:
                 self.reset()
                 return ()
-            if now-self.open_since>=.25 and spread<=self.anchor-.30:
+            if self.armed and spread<=self.anchor-.30:
                 self.prepared=now
                 self.closed_since=now if both_closed else None
                 return ("prepare",)

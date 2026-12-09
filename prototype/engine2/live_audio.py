@@ -27,6 +27,9 @@ class Scheduler:
         self.epoch+=1
         self.commands.put(("reset",self.epoch))
 
+    def transition(self,at):
+        self.commands.put(('transition',self.epoch,at))
+
     def release(self):
         self.epoch+=1
         self.commands.put(("release",self.epoch))
@@ -54,6 +57,13 @@ class Scheduler:
                     synth.all_sounds_off(ch)
                 if hasattr(synth,"reset_room"):
                     synth.reset_room()
+            elif cmd[0]=="transition":
+                _,epoch,at=cmd
+                if epoch==self.epoch:
+                    at=max(start,at)
+                    self.events=[e for e in self.events if e[0]<at]
+                    heapq.heapify(self.events)
+                    heapq.heappush(self.events,(at,-1,next(self.ids),-1,-1,0,None))
             elif cmd[0]=="release":
                 self.events.clear()
                 for ch,pitch in self.active:
@@ -87,6 +97,11 @@ class Scheduler:
             if offset>pos:
                 write(pos,offset,synth.get_samples(offset-pos))
                 pos=offset
+            if on==-1:
+                for active_ch,active_pitch in self.active:
+                    synth.noteoff(active_ch,active_pitch)
+                self.active.clear()
+                continue
             key=(ch,pitch)
             if on:
                 if key in self.active:
@@ -150,6 +165,10 @@ class LiveAudio:
 
     def reset(self):
         self.scheduler.reset()
+
+    def transition(self,at):
+        target=self.stream.time+(at-time.monotonic())
+        self.scheduler.transition(target)
 
     def release(self):
         self.scheduler.release()

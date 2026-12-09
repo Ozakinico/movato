@@ -95,12 +95,13 @@ class Director:
         return tuple(result) if len(result)>=3 else ()
     def returned(self):
         self.last_return=self.bars
-    def close_notes(self,intent,duration=3.6):
-        if not self.last:
+    def close_notes(self,intent,duration=4.6,until=None):
+        material=tuple(n for n in self.last if until is None or n.start<until)
+        if not material:
             return ()
         tonal=self.tonal()
-        last_end=max(n.end for n in self.last)
-        tail=[n for n in self.last if n.end>=last_end-.35]
+        last_end=max(min(n.end,until) if until is not None else n.end for n in material)
+        tail=[n for n in material if n.end>=last_end-.35]
         lead,bass=self.programs[:2]
         recent=max(tail,key=lambda n:(n.program==lead,n.end,n.pitch))
         if tonal:

@@ -13,6 +13,7 @@ class Request:
     history: tuple
     history_seconds: float
     theme: tuple=()
+    tonal: tuple|None=None
 
 
 @dataclass(frozen=True)

@@ -3,6 +3,7 @@ import argparse
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import replace
 import json
+import math
 from pathlib import Path
 import sys
 import time
@@ -46,7 +47,7 @@ def generate(model,req,seed,programs):
     from arrangement import arrange
     from performance import shape_performance
     raw=model.generate(req.seconds,seed,profile=req.intent.profile,bpm=req.intent.bpm,
-        programs=programs,locked=req.theme,history=req.history,history_seconds=req.history_seconds,
+        programs=programs,locked=req.theme,tonal=req.tonal,history=req.history,history_seconds=req.history_seconds,
         register=req.intent.register,articulation=req.intent.articulation,
         tension=req.intent.tension,max_events=160)
     return shape_performance(weave_theme(raw,req.theme,req.intent.profile,len(programs)) if req.theme else arrange(raw,(),req.intent.profile,max_programs=len(programs)),
@@ -134,15 +135,20 @@ def main():
                 if controller.state!="PERFORMING" or end_started is not None:
                     return
                 end_started=now
-                # Release ordinary accompaniment and queue a short tonal landing.
-                # Cutoff can cancel it before it starts or at any point during it.
-                audio.release()
+                # Commit only through the next beat; release old notes at that beat.
+                # The user's final gesture can cancel the transition even before it occurs.
+                current=planner.current
+                beat=60/(current.intent.bpm if current else controller.intent.bpm)
+                origin=current.origin if current else now
+                landing=origin+max(0,math.ceil((now+.025-origin)/beat))*beat
+                audio.transition(landing)
+                close=director.close_notes(controller.intent,until=landing-origin if current else None)
                 planner.reset()
                 controller.state="ENDING"
                 director.state="ending"
-                for item in plan_playing(director.close_notes(controller.intent),controller.intent,patches):
-                    audio.schedule(now+.08,item.note,item.style)
-                log.append({"ending":"prepare","time":now})
+                for item in plan_playing(close,controller.intent,patches):
+                    audio.schedule(landing,item.note,item.style)
+                log.append({"ending":"prepare","time":now,"landing":landing})
             def finish_end(now):
                 nonlocal end_started,tail_until,rearm_block
                 if controller.state not in ("ENDING","PERFORMING"):
@@ -217,7 +223,7 @@ def main():
                     else:
                         right.update(now,0,False)
                         left.update(now,0,False)
-                    if not tracked and controller.state=="ENDING":
+                    if not tracked and controller.state in ("PERFORMING","ENDING"):
                         gesture=ending.update(now,False,0.,0.,0.)
                     if rearm_block and tracked and not ready:
                         rearm_block=False
@@ -303,11 +309,11 @@ def main():
                         planner.current=replace(phrase,notes=tuple(x.note for x in played))
                         log.append({"phrase":phrase.source,"origin":phrase.origin,
                             "seconds":phrase.seconds,"intent":vars(phrase.intent),"notes":len(played),
-                            "articulations":dict(Counter(x.style for x in played))})
+                            "articulations":dict(Counter(x.style for x in played)), "form":director.state,"tonal":director.tonal(),"theme_return":bool(theme or (phrase.request and phrase.request.theme))})
                     if model is not None and future is None and time.monotonic()>=retry_at:
                         req=planner.request(controller.intent)
                         if req is not None:
-                            req=replace(req,theme=director.recall(req.intent,req.seconds))
+                            req=replace(req,theme=director.recall(req.intent,req.seconds),tonal=director.tonal())
                             planner.pending=req
                             pending_req=req
                             future=worker.submit(generate,model,req,(a.seed+req.sequence)%2**32,tuple(a.programs))

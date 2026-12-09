@@ -17,7 +17,7 @@ def profile_spec(profile):
 
 
 class SamplingGuidance:
-    def __init__(self, profile, bpm, allowed_programs=None, pitch_mask=None, *, register=None, articulation=None, tension=None, origin=0.):
+    def __init__(self, profile, bpm, allowed_programs=None, pitch_mask=None, *, register=None, articulation=None, tension=None, origin=0., tonal=None):
         if not math.isfinite(bpm) or bpm<=0:
             raise ValueError("invalid guide tempo")
         self.spec=profile_spec(profile)
@@ -25,6 +25,9 @@ class SamplingGuidance:
         self.register=register
         self.articulation=articulation
         self.tension=tension
+        if tonal is not None and (len(tonal)!=2 or type(tonal[0]) is not int or not 0<=tonal[0]<=11 or tonal[1] not in ('major','minor')):
+            raise ValueError('invalid tonal prior')
+        self.tonal=tonal
         for value in (register,articulation,tension):
             if value is not None and (not math.isfinite(value) or not 0<=value<=1):
                 raise ValueError('continuous controls must be 0–1')
@@ -80,7 +83,12 @@ class SamplingGuidance:
                             if self.register is not None and not 32<=program<=39:
                                 mean=54+28*self.register
                             w=pitch_shape_weight({"type":"normal","mean":mean,"std":18},pitch)
-                            weights.append(math.log(max(1e-10,w))*self.spec["register_strength"])
+                            tonal_weight=0.
+                            if self.tonal is not None:
+                                from composition import MAJOR,MINOR
+                                root,mode=self.tonal
+                                tonal_weight=.40*(MAJOR if mode=='major' else MINOR)[(pitch-root)%12]
+                            weights.append(math.log(max(1e-10,w))*self.spec["register_strength"]+tonal_weight)
                         else:
                             weights.append(0.)
                 self.cache[key]=torch.tensor(weights,device=logits.device,dtype=logits.dtype)

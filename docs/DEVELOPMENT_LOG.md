@@ -98,3 +98,5 @@ SFZのキー番号を固定せず、manifestにラッチ式sw_last・演奏音�
 ## Motion & open-ended composition
 
 Pose Full、両手詳細認識、720p要求、適応フィルタ、推論時間表示。Composition Directorに固定長なしの主題記憶・変奏・再現・調性推定を実装し、モデルの未来条件とfallbackに利用。両手の開き・内側への収束・閉じによる終結準備/カットオフ、E/X操作、準備取消・リリース処理を追加。9件のテストコード。実機精度・負荷・聴感は未検証。詳細 docs/MOTION_COMPOSITION.md。
+
+Review follow-up: require sustained open posture before gathering; schedule transition at next beat (not an immediate reset); allow quick cutoff to cancel even pending landing. Add soft tonal prior, model smoke with actual thematic control notes, and 2 scheduler regression tests. Model smoke and hardware verification are separate.
