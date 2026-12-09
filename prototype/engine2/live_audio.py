@@ -8,14 +8,17 @@ import time
 
 
 class Scheduler:
-    def __init__(self,rate,programs):
+    def __init__(self,rate,programs,recorder=None):
         self.rate=rate
+        self.recorder=recorder
         self.programs=tuple(dict.fromkeys(programs))
         if len(self.programs)>15 or any(not 0<=p<128 for p in self.programs):
             raise ValueError("choose <=15 pitched GM programs")
         channels=[i for i in range(16) if i!=9]
         self.channels=dict(zip(self.programs,channels))
         self.channels[128]=9
+        self.program_for_channel={c:p for p,c in self.channels.items()}
+        self.last_block_end=None
         self.commands=queue.SimpleQueue()
         self.events=[]
         self.ids=itertools.count()
@@ -23,6 +26,10 @@ class Scheduler:
         self.direct_ids=set()
         self.epoch=0
         self.late=0
+
+    def trace(self,t,kind,ch,pitch,velocity=0,direct=False):
+        if self.recorder is not None:
+            self.recorder.event(t,kind,self.program_for_channel[ch],pitch,velocity,direct)
 
     def reset(self):
         self.epoch+=1
@@ -55,6 +62,7 @@ class Scheduler:
             except queue.Empty:
                 break
             if cmd[0]=="reset":
+                for ch,pitch in self.active: self.trace(start,'off',ch,pitch)
                 self.events.clear()
                 self.active.clear()
                 self.direct_ids.clear()
@@ -87,6 +95,7 @@ class Scheduler:
                 self.events.clear()
                 for ch,pitch in self.active:
                     synth.noteoff(ch,pitch)
+                    self.trace(start,'off',ch,pitch)
                 self.active.clear()
                 self.direct_ids.clear()
             elif cmd[0]=="cc":
@@ -119,34 +128,40 @@ class Scheduler:
             if offset>pos:
                 write(pos,offset,synth.get_samples(offset-pos))
                 pos=offset
+            actual=start+offset/self.rate
             if on==-1:
                 for active_ch,active_pitch in self.active:
                     synth.noteoff(active_ch,active_pitch)
+                    self.trace(actual,'off',active_ch,active_pitch)
                 self.active.clear()
                 continue
             key=(ch,pitch)
             if on:
                 if key in self.active:
                     synth.noteoff(ch,pitch)
+                    self.trace(actual,'off',ch,pitch)
                 if style is not None:
                     synth.articulate(ch,style,not any(other[0]==ch and other!=key for other in self.active))
                 self.active[key]=ident
                 synth.noteon(ch,pitch,vel)
+                self.trace(actual,'on',ch,pitch,vel,ident in self.direct_ids)
             else:
                 self.direct_ids.discard(ident)
                 if self.active.get(key)==ident:
                     synth.noteoff(ch,pitch)
+                    self.trace(actual,'off',ch,pitch)
                     self.active.pop(key,None)
         if pos<frames:
             write(pos,frames,synth.get_samples(frames-pos))
+        self.last_block_end=end
 
 
 class LiveAudio:
-    def __init__(self,soundfont,programs,rate=48000,block=256,*,quality="light",patches=None,sfizz_lib=None,max_sfz=3):
+    def __init__(self,soundfont,programs,rate=48000,block=256,*,quality="light",patches=None,sfizz_lib=None,max_sfz=3,recorder=None):
         import sounddevice as sd
         from audio_bank import Bank
         self.rate=rate
-        self.scheduler=Scheduler(rate,programs)
+        self.scheduler=Scheduler(rate,programs,recorder)
         self.synth=Bank(soundfont,self.scheduler.channels,rate,block,quality,patches,sfizz_lib,max_sfz)
         self.flags=0
         self.callback_load=0.
@@ -208,4 +223,6 @@ class LiveAudio:
     def __exit__(self,*_):
         self.stream.abort()
         self.stream.close()
+        if self.scheduler.recorder is not None and self.scheduler.last_block_end is not None:
+            self.scheduler.recorder.event(self.scheduler.last_block_end,'end',0,0)
         self.synth.delete()

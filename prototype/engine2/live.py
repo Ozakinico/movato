@@ -23,6 +23,7 @@ from camera import scan,choose,open_selected
 from camera_names import backend_name,ascii_name,title
 from transport import ConductorClock
 from colors import add_colors
+from recording import Recorder
 
 # Preserve and reuse ONLY the motion probe and fallback from movato, not melo.
 PHASE1=Path(__file__).resolve().parent.parent/"phase1"
@@ -115,6 +116,7 @@ def main():
     p.add_argument("--direct-program",type=int,help="optional separate direct melody program (M toggles mode)")
     p.add_argument("--block",type=int,default=256)
     p.add_argument("--rate",type=int,default=48000)
+    p.add_argument("--record",type=Path,help="optional MIDI and dispatched-note JSON recording base path")
     p.add_argument("--log",type=Path,default=Path("auditions/live.json"))
     a=p.parse_args()
     if not .5<=a.motion_sensitivity<=2.: p.error('motion sensitivity must be .5–2')
@@ -156,6 +158,7 @@ def main():
     future=None
     pending_req=None
     log=[]
+    recorder=Recorder() if a.record else None
     cap=pose=None
     camera_device=None
     right,left=Strike(),Strike()
@@ -183,7 +186,7 @@ def main():
         if not a.fallback_only:
             from models import Anticipatory
             loading=worker.submit(Anticipatory,a.device,None,a.offline)
-        with LiveAudio(a.soundfont,audio_programs,a.rate,a.block,quality=a.quality,patches=patches,sfizz_lib=a.sfizz_lib,max_sfz=a.max_sfz) as audio:
+        with LiveAudio(a.soundfont,audio_programs,a.rate,a.block,quality=a.quality,patches=patches,sfizz_lib=a.sfizz_lib,max_sfz=a.max_sfz,recorder=recorder) as audio:
             log.append({"camera":a.camera,"camera_name":camera_device.name if camera_device else None,"camera_backend":camera_device.backend if camera_device else None,"motion":a.motion,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
             session=Session(controller,planner,director,expression,ending,audio,patches,log.append)
             while True:
@@ -370,6 +373,9 @@ def main():
                 elif planner.boundary is not None and controller.state not in ("ENDING","RELEASING"):
                     session.reset()
                 v=controller.intent
+                if recorder is not None:
+                    recorder.drain()
+                    recorder.observe(now,v,controller.state)
                 lines=[f"movato / live engine2  {controller.state}  {len(controller.taps)}/4",
                     f"BPM {v.bpm:.1f} | {v.profile} | energy {v.energy:.2f} | register {v.register:.2f}",
                     f"Input {controller.mode} / {'melody' if controller.mode=='melody' or (controller.mode=='auto' and auto_melody) else 'conducting' if controller.mode=='conduct' or (controller.mode=='auto' and controller.conducting) else 'drums'}",
@@ -446,6 +452,8 @@ def main():
         worker.shutdown(wait=False,cancel_futures=True)
         a.log.parent.mkdir(parents=True,exist_ok=True)
         a.log.write_text(json.dumps(log,indent=2),encoding="utf-8")
+        if recorder is not None:
+            print('Recorded notes:',recorder.save(a.record,{'seed':a.seed,'programs':list(audio_programs),'quality':a.quality}))
 
 
 if __name__=="__main__":
