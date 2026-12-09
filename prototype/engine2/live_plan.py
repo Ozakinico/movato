@@ -211,8 +211,8 @@ class Planner:
     def due(self,now,lookahead=.10):
         return not self.paused and self.boundary is not None and now+lookahead>=self.boundary
 
-    def take(self,now,intent,fallback,director=None):
-        if not self.due(now):
+    def take(self,now,intent,fallback,director=None,*,lookahead=.10):
+        if not self.due(now,lookahead):
             return None
         if director is not None:
             self.advance(now,director)

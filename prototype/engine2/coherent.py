@@ -13,6 +13,7 @@ SCALES={'major':(0,2,4,5,7,9,11),'minor':(0,2,3,5,7,8,10)}
 class Composer:
     def __init__(self,seed,programs,bpm):
         self.rng=random.Random(seed)
+        self.harmony_rng=random.Random(seed ^ 0x6A09E667)
         self.programs=tuple(programs)
         self.tonic=self.rng.randrange(12)
         self.mode=self.rng.choice(('major','minor'))
@@ -31,10 +32,10 @@ class Composer:
     def tonal(self):return self.tonic,self.mode
     def chord(self,degree):
         return tuple(self.scale[(degree+i)%7] for i in (0,2,4))
-    def choose(self,items,temp=.45):
+    def choose(self,items,temp=.45,rng=None):
         ordered=sorted(items,key=lambda x:x[0],reverse=True)[:5]
         best=ordered[0][0]
-        return self.rng.choices([x[1] for x in ordered],
+        return (rng or self.rng).choices([x[1] for x in ordered],
             [math.exp((x[0]-best)/temp) for x in ordered])[0]
     def harmony(self,v,first):
         if self.degree is None: degree=0
@@ -51,7 +52,7 @@ class Composer:
                 if i==6:score-=.75*(1-v.tension)
                 if self.bar%4==0 and first:score+=.4 if i==0 else 0.
                 scores.append((score,i))
-            degree=self.choose(scores)
+            degree=self.choose(scores,rng=self.harmony_rng)
         self.degree=degree;self.roots=(self.roots+[degree])[-8:]
         return self.chord(degree)
     def range(self,p,default):
@@ -72,7 +73,7 @@ class Composer:
                 if high%12==chord[0]:score+=.1
                 options.append((score,(low,high)))
         if options:
-            self.voicing=self.choose(options,.25)
+            self.voicing=self.choose(options,.25,rng=self.harmony_rng)
         else:
             self.voicing=tuple(sorted({self.nearest((p,),lo,hi,60) for p in chord[1:]}))
         return self.voicing
@@ -151,6 +152,7 @@ class Composer:
             rhythm=tuple(t for t,_ in idea) if use else tuple(t for t,_ in self.motif) if recall else self.rhythm(v)
             contour=dict(idea if use else self.motif if recall else ())
             lo,hi=self.range(lead,(55,88))
+            lo=min(hi-5,max(lo,61))
             center=max(lo+3,min(hi-3,60+18*v.register))
             anchor=self.lead if self.lead is not None else center
             notes=[]
@@ -169,6 +171,10 @@ class Composer:
                     score=-.30*abs(p-target)-.19*abs(p-prev)-.075*abs(p-center)
                     if p==prev:score-=.75
                     if p%12 in ch:score+=.30
+                    # Avoid close collisions with a sounding accompaniment.
+                    for n in out:
+                        if n.program==comp and n.start<=(offset+t)*beat<n.end:
+                            if abs(p-n.pitch)<=2:score-=1.7
                     if self.bar%4==3 and i==len(rhythm)-1 and p%12==ch[0]:score+=.9
                     scores.append((score,p))
                 p=self.choose(scores,.22 if use else .50)
@@ -186,6 +192,6 @@ class Composer:
                 color=self.programs[3+self.bar%(len(self.programs)-3)]
                 low,high=self.range(color,(58,83))
                 p=self.nearest((second[1],second[2]),low,high,self.lead+4)
-                add(color,p,3.25,.48,37+14*v.energy)
+                add(color,p,offset+3.25,.48,37+14*v.energy)
             self.bar+=1
         return tuple(sorted(out,key=lambda n:(n.start,n.program,n.pitch)))

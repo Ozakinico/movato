@@ -47,3 +47,24 @@ class CoherentTests(unittest.TestCase):
         e=Composer(42,self.programs,120)
         self.assertNotEqual(Composer(42,self.programs,120).compose(v,4),
                             e.compose(Intent(120,.9,density=.9,flow=.2),4))
+
+    def test_harmonic_continuity_independent_of_proposal_arrival(self):
+        a=Composer(42,self.programs,120);b=Composer(42,self.programs,120)
+        v=Intent(120,.7,density=.7)
+        proposal=[Event(0,.2,72,40),Event(.5,.2,76,40),Event(1,.2,74,40)]
+        for i in range(12):
+            x=a.compose(v,1);y=b.compose(v,1,proposal if i%2 else ())
+            self.assertEqual([n for n in x if n.program in self.programs[1:3]],
+                             [n for n in y if n.program in self.programs[1:3]])
+            self.assertEqual(a.last_harmony,b.last_harmony)
+    def test_multibar_phrase_has_no_cross_bar_lead_overlap(self):
+        c=Composer(42,self.programs,120)
+        notes=c.compose(Intent(120,.9,density=.9),4)
+        self.assertTrue(all(0<=n.start<n.end<=8+1e-9 for n in notes))
+        leads=[n for n in notes if n.program==40]
+        self.assertTrue(all(x.end<=y.start+1e-9 for x,y in zip(leads,leads[1:])))
+    def test_early_phrase_scheduling(self):
+        from live_plan import Planner
+        p=Planner();p.begin(10)
+        self.assertIsNone(p.take(9.75,Intent(),lambda *_:[]))
+        self.assertEqual(p.take(9.75,Intent(),lambda *_:[],lookahead=.30).origin,10)

@@ -29,6 +29,7 @@ jobs:
       - run: python -m unittest -v
       - run: python audition_form.py --bars 1 --output auditions/form-short
       - run: python audition_form.py --bars 16 --ensemble orchestral --output auditions/form-long
+      - run: python audition_coherent.py --bars 8 --seed 42 --output auditions/coherent
       - uses: actions/upload-artifact@v4
         with:
           name: form-${{ matrix.os }}

@@ -112,6 +112,7 @@ def main():
     p.add_argument("--quality",choices=("light","balanced","cinematic"),default="light")
     p.add_argument("--max-sfz",type=int,choices=range(1,9),default=3)
     p.add_argument("--device",choices=("cpu","mps"),default="cpu")
+    p.add_argument("--ai-threads",type=int,choices=range(1,9),default=2,help="limit CPU inference threads for live audio")
     p.add_argument("--offline",action="store_true")
     p.add_argument("--fallback-only",action="store_true")
     p.add_argument("--keyboard",action="store_true")
@@ -219,7 +220,7 @@ def main():
             pose=MotionTracker(mp,a.motion,not a.no_hands)
         if not a.fallback_only:
             from models import Anticipatory
-            loading=worker.submit(Anticipatory,a.device,None,a.offline)
+            loading=worker.submit(Anticipatory,a.device,None,a.offline,a.ai_threads)
         with LiveAudio(a.soundfont,audio_programs,a.rate,a.block,quality=a.quality,patches=patches,sfizz_lib=a.sfizz_lib,max_sfz=a.max_sfz,recorder=recorder) as audio:
             log.append({"camera":a.camera,"camera_name":camera_device.name if camera_device else None,"camera_backend":camera_device.backend if camera_device else None,"motion":a.motion,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"tempo_mode":a.tempo_mode,"drums":a.drums,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
             session=Session(controller,planner,director,expression,ending,audio,patches,log.append)
@@ -430,10 +431,11 @@ def main():
                         composer=Composer(performance_seed,a.programs,controller.intent.bpm)
                         log.append({'composer':'legacy' if a.legacy_composer else 'coherent','seed':performance_seed,'bpm':controller.intent.bpm,'tonal':composer.tonal()})
                     planner.advance(now,director)
-                    if planner.due(now):
+                    lookahead=min(.32,max(.24,audio.schedule_lead()+.12))
+                    if planner.due(now,lookahead):
                         if a.legacy_composer:
                             fallback.align(director)
-                            phrase=planner.take(now,controller.intent,fallback,director)
+                            phrase=planner.take(now,controller.intent,fallback,director,lookahead=lookahead)
                             theme=director.recall(phrase.intent,phrase.seconds) if phrase.source=="fallback" else ()
                             notes=weave_theme(phrase.notes,theme,phrase.intent.profile,len(a.programs)) if theme else phrase.notes
                             if phrase.source=='fallback':
@@ -441,7 +443,7 @@ def main():
                                 notes=orchestrate(notes,a.programs,phrase.intent,theme=theme,context=planner.history,seconds=phrase.seconds)
                         else:
                             # One composer advances once per phrase, whether neural ideas arrive or not.
-                            phrase=planner.take(now,controller.intent,lambda *_:(),director)
+                            phrase=planner.take(now,controller.intent,lambda *_:(),director,lookahead=lookahead)
                             theme=()
                             proposed=phrase.notes if phrase.source=='model' else ()
                             notes=composer.compose(phrase.intent,planner.bars,proposed)
@@ -507,7 +509,7 @@ def main():
                 if not a.keyboard:
                     draw_targets(cv2,image,lm,controller.state,tuple(h for h,t in hit_flash.items() if now-t<.18),input_role,a.drums,count_stroke)
                 display=panel(cv2,image,controller,planner,now,session.held,a.drums,last_drum,
-                    f"{'TRACKED' if tracking_ok else 'CHECK CAMERA / HANDS'} | {model_status}",a.debug_ui,lines,input_role,session.rearm_block,count_stroke)
+                    f"{'TRACKED' if tracking_ok else 'CHECK CAMERA / HANDS'} | {model_status} | AI phrases {planner.model_phrases}",a.debug_ui,lines,input_role,session.rearm_block,count_stroke)
                 cv2.imshow("movato / integrated live",display)
                 if camera_device: title(cv2,"movato / integrated live","movato / "+camera_device.label)
                 key=cv2.waitKey(1)&255
@@ -600,7 +602,7 @@ def main():
         a.log.parent.mkdir(parents=True,exist_ok=True)
         a.log.write_text(json.dumps(log,indent=2),encoding="utf-8")
         if recorder is not None:
-            print('Recorded notes:',recorder.save(a.record,{'seed':a.seed,'programs':list(audio_programs),'quality':a.quality}))
+            print('Recorded notes:',recorder.save(a.record,{'seed':performance_seed,'programs':list(audio_programs),'quality':a.quality}))
 
 
 if __name__=="__main__":

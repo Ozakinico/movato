@@ -16,10 +16,12 @@ MODEL_REVISION="290d400b909bdea061c4f364826c5dadb5ad95ba"
 
 
 class Anticipatory:
-    def __init__(self, device="cpu", revision=None, offline=False):
+    def __init__(self, device="cpu", revision=None, offline=False, cpu_threads=None):
         import torch
         from transformers import AutoModelForCausalLM
         self.torch=torch
+        if device=="cpu" and cpu_threads is not None:
+            torch.set_num_threads(cpu_threads)
         revision=revision or MODEL_REVISION
         if not re.fullmatch(r"[0-9a-f]{40}",revision):
             raise ValueError("model revision must be a full SHA-1 commit hash")
