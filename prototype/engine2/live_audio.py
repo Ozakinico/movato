@@ -37,8 +37,8 @@ class Scheduler:
         self.epoch+=1
         self.commands.put(("reset",self.epoch))
 
-    def retime(self,anchor,ratio):
-        self.commands.put(('retime',self.epoch,anchor,ratio))
+    def retime(self,anchor,ratio,phase_shift=0.,horizon=1.):
+        self.commands.put(('retime',self.epoch,anchor,ratio,phase_shift,horizon))
 
     def hold(self,at):
         self.commands.put(('hold',self.epoch,at))
@@ -102,10 +102,10 @@ class Scheduler:
                     self.held.clear()
                     self.hold_anchor=None
             elif cmd[0]=="retime":
-                _,epoch,anchor,ratio=cmd
+                _,epoch,anchor,ratio,phase_shift,horizon=cmd
                 if epoch==self.epoch and self.hold_anchor is None:
                     anchor=max(anchor,start)
-                    self.events=[(anchor+(e[0]-anchor)*ratio,*e[1:])
+                    self.events=[(anchor+(e[0]-anchor)*ratio+phase_shift*min(1.,(e[0]-anchor)/horizon),*e[1:])
                         if e[0]>anchor and e[1]!=-1 and e[2] not in self.direct_ids else e
                         for e in self.events]
                     heapq.heapify(self.events)
@@ -240,7 +240,7 @@ class LiveAudio:
 
     def retime(self,warp):
         anchor=self.stream.time+(warp.anchor-time.monotonic())
-        self.scheduler.retime(anchor,warp.ratio)
+        self.scheduler.retime(anchor,warp.ratio,warp.phase_shift,warp.horizon)
 
     def hold(self,at):
         target=self.stream.time+(at-time.monotonic())

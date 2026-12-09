@@ -50,6 +50,10 @@ def orchestrate(notes,programs,intent,*,theme=(),context=(),seconds=None):
         same=[x for x in selected if x.program==n.program]
         if peak_during(n,same)>=limits[role]: continue
         if peak_during(n,selected)>=cap: continue
+        # A recalled motif transferred to a color voice becomes the foreground.
+        # Leave its attacks clear rather than doubling on the nominal lead.
+        if role=='lead' and any(x.program!=programs[0] and min(x.end,n.end)>max(x.start,n.start) for x in theme):
+            continue
         if role=="color":
             # Decorative colors leave room at low energy. No fixed rhythmic pattern.
             if (intent.energy<.32 or intent.density<.28) and any(x.program==programs[0] and min(n.end,x.end)>max(n.start,x.start) for x in selected):

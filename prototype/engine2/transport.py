@@ -8,8 +8,12 @@ import math
 class Warp:
     anchor: float
     ratio: float
+    phase_shift: float=0.
+    horizon: float=1.
     def __call__(self,t):
-        return t if t<=self.anchor else self.anchor+(t-self.anchor)*self.ratio
+        if t<=self.anchor: return t
+        elapsed=t-self.anchor
+        return self.anchor+elapsed*self.ratio+self.phase_shift*min(1.,elapsed/self.horizon)
 
 class TempoAssist:
     """Deadband, robust evidence, bounded slew and holdover.
@@ -75,6 +79,8 @@ class ConductorClock:
         self.period=None
         self.error=0.
         self.target=None
+        self.phase_errors=[]
+        self.last_phase_t=None
     def tap(self,now,grid,bpm=None):
         grid=tuple(sorted(set(grid)))
         if len(grid)<2: return None
@@ -91,11 +97,29 @@ class ConductorClock:
         self.period=60/bpm
         self.error=now-nearest
         anchor=now+.065
-        if anchor>=grid[-1]: return None
-        ratio=max(.88,min(1.14,self.period/nominal))
-        # Match target only; never alter a locked tempo in pursuit of noisy phase.
-        if abs(ratio-1)<.012:return None
-        return Warp(anchor,ratio)
+        gap=None if self.last_phase_t is None else now-self.last_phase_t
+        self.last_phase_t=now
+        changed=old is not None and abs(old-bpm)>.01
+        if changed:
+            self.phase_errors=[]
+            if anchor>=grid[-1]: return None
+            ratio=max(.88,min(1.14,self.period/nominal))
+            return Warp(anchor,ratio) if abs(ratio-1)>.012 else None
+        # Stable target: do not rescale the grid again because a prior warp
+        # shortened its last partial interval. A small finite phase nudge is
+        # allowed only after repeated coherent, regularly spaced observations.
+        if gap is None or abs(gap-self.period)>.13*self.period:
+            self.phase_errors=[]
+        self.phase_errors=(self.phase_errors+[self.error])[-3:]
+        if len(self.phase_errors)<3 or grid[-1]<anchor+2*self.period:
+            return None
+        center=median(self.phase_errors)
+        if abs(center)<.14*self.period or max(abs(e-center) for e in self.phase_errors)>.075*self.period:
+            return None
+        if not all(e*center>0 for e in self.phase_errors): return None
+        shift=max(-.04*self.period,min(.04*self.period,.22*center))
+        self.phase_errors=[]
+        return Warp(anchor,1.,shift,2*self.period)
 
 
 @dataclass(frozen=True)

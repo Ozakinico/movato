@@ -3,6 +3,7 @@ No planned song duration or automatically triggered ending."""
 from dataclasses import dataclass,replace
 from events import Event
 from motif import choose_fragment
+from orchestration import RANGES
 
 MAJOR=(1.,-.28,.35,-.25,.65,.3,-.35,.85,-.25,.45,-.18,.35)
 MINOR=(1.,-.28,.35,.65,-.25,.35,-.35,.85,.45,-.25,.3,.1)
@@ -137,7 +138,22 @@ class Director:
             if not 0<=pitch<=127: pitch=p
             result.append(Event(start,min(d*beat*factor*stretch,seconds-start),pitch,selected.program,
                 min(127,max(1,round(v*(.82+.35*intent.energy))))))
-        return tuple(result) if len(result)>=3 else ()
+        if len(result)<3: return ()
+        # Let a later recall pass to a preloaded color instrument only when
+        # the full contour fits its register. No doubled lead, no new sample load.
+        if self.theme_index%3==2 and self.state in ('develop','resolve') and intent.energy>=.35:
+            choices=[]
+            for program in self.programs[3:]:
+                lo,hi=RANGES.get(program,(50,88))
+                for octave in (0,-12,12):
+                    if all(lo<=n.pitch+octave<=hi for n in result):
+                        center=(lo+hi)/2
+                        score=abs(sum(n.pitch+octave for n in result)/len(result)-center)+abs(octave)*.25
+                        choices.append((score,program,octave))
+            if choices:
+                _,program,octave=min(choices)
+                result=[replace(n,program=program,pitch=n.pitch+octave) for n in result]
+        return tuple(result)
     def returned(self):
         self.last_return=self.bars
         self.theme_index+=1

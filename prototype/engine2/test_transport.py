@@ -96,3 +96,29 @@ class AssistTests(unittest.TestCase):
         c=ConductorClock()
         for t in (10.01,10.6,10.98,11.51):
             self.assertIsNone(c.tap(t,[10+i*.5 for i in range(10)],120))
+
+
+class PhaseAssistTests(unittest.TestCase):
+    def test_consistent_offset_small_finite_correction(self):
+        c=ConductorClock();g=[10+i*.5 for i in range(20)]
+        self.assertIsNone(c.tap(10.1,g,120))
+        self.assertIsNone(c.tap(10.6,g,120))
+        w=c.tap(11.1,g,120)
+        self.assertIsNotNone(w)
+        self.assertEqual(w.ratio,1.)
+        self.assertGreater(w.phase_shift,0)
+        self.assertLessEqual(w.phase_shift,.02)
+        self.assertAlmostEqual(w(15.5)-w(15.),.5)
+    def test_stable_target_ignores_short_last_interval(self):
+        c=ConductorClock()
+        c.tap(10,[10,10.5,11.,11.5],120)
+        self.assertIsNone(c.tap(10.5,[10,10.5,11.,11.45],120))
+    def test_phase_warp_same_in_scheduler(self):
+        s=Scheduler(1000,[0]);f=FakeSynth()
+        s.note(11,.1,60,0,90)
+        w=Warp(10.,1.,.02,1.)
+        s.retime(w.anchor,w.ratio,w.phase_shift,w.horizon)
+        s.block(10,1010,f,lambda *_:None)
+        self.assertEqual(f.calls,[])
+        s.block(11.01,150,f,lambda *_:None)
+        self.assertEqual(f.calls,[("on",0,60,90),("off",0,60)])
