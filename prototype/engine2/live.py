@@ -400,6 +400,7 @@ def main():
                     try:
                         model=loading.result()
                         model_status="model ready"
+                        print('MODEL READY - press Enter to start at preset BPM',flush=True)
                     except Exception as exc:
                         model_status="MODEL LOAD FAILED"
                         log.append({"error":repr(exc)})
