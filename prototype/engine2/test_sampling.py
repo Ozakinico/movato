@@ -79,3 +79,68 @@ class SamplingTests(unittest.TestCase):
             self.assertEqual(len(p.rows[2]),257)
             self.assertTrue(torch.isneginf(a[NOTE_OFFSET+60]))
             self.assertTrue(torch.isfinite(a[REST]))
+
+    def test_compact_guidance_matches_reference(self):
+        import sys
+        from pathlib import Path
+        sys.path.insert(0,str(Path(__file__).parent/"vendor"))
+        from anticipation.sample import SlotProjection
+        from anticipation.config import MAX_TIME,MAX_DUR,MAX_PITCH
+        from anticipation.vocab import TIME_OFFSET,DUR_OFFSET,NOTE_OFFSET,REST,VOCAB_SIZE
+        from guidance import SamplingGuidance
+        programs=(40,42,128)
+        rows=[torch.arange(MAX_TIME),torch.arange(DUR_OFFSET,DUR_OFFSET+MAX_DUR),
+              torch.tensor([NOTE_OFFSET+p*MAX_PITCH+i for p in programs for i in range(MAX_PITCH)]+[REST])]
+        history=[TIME_OFFSET+10,DUR_OFFSET+100,NOTE_OFFSET+40*128+60,
+                 TIME_OFFSET+20,DUR_OFFSET+70,NOTE_OFFSET+42*128+65]
+        prefix=[TIME_OFFSET+30,DUR_OFFSET+50]
+        for profile in ("raw","calm","balanced","lead","drive"):
+            g=SamplingGuidance(profile,108,programs,register=.6,articulation=.4,tension=.8,
+                origin=.05,tonal=(0,"major"),density=.72,flow=.6,harmony=((0,4,7),),
+                harmony_programs=(40,42),program_priors={40:(55,82,.1)})
+            for offset in (0,5,15):
+                for slot,r in enumerate(rows):
+                    base=torch.linspace(-1,1,VOCAB_SIZE)
+                    full=g(base.clone(),slot,offset,prefix[:slot],history)[r]
+                    small=g.compact(base[r].clone(),slot,offset,prefix[:slot],history,programs)
+                    self.assertTrue(torch.allclose(full,small,atol=1e-6,rtol=1e-5),(profile,offset,slot))
+
+    def test_mps_compact_projection(self):
+        if not torch.backends.mps.is_available():self.skipTest("requires Apple MPS")
+        import sys
+        from pathlib import Path
+        sys.path.insert(0,str(Path(__file__).parent/"vendor"))
+        from transformers import GPT2Config,GPT2LMHeadModel
+        from anticipation.sample import SlotProjection,CachedDecoder
+        from anticipation.vocab import VOCAB_SIZE
+        model=GPT2LMHeadModel(GPT2Config(vocab_size=VOCAB_SIZE,n_positions=32,n_embd=16,n_layer=1,n_head=2)).eval().to("mps")
+        p=SlotProjection(model,{40,42})
+        fast,slow=CachedDecoder(model,p),CachedDecoder(model)
+        with torch.inference_mode():
+            for slot,ids in enumerate(([1,2],[1,2,3],[1,2,3,4])):
+                a=fast.logits(ids,slot,compact=True).cpu()
+                b=slow.logits(ids).cpu()[p.rows[slot]]
+                self.assertTrue(torch.allclose(a,b,atol=1e-4,rtol=1e-3))
+
+    def test_mlx_fixed_prefix_logits(self):
+        import sys
+        from pathlib import Path
+        sys.path.insert(0,str(Path(__file__).parent/"vendor"))
+        try:import mlx.core as mx
+        except ImportError:self.skipTest("optional MLX unavailable")
+        from transformers import GPT2Config,GPT2LMHeadModel
+        from anticipation.sample import SlotProjection,CachedDecoder
+        from anticipation.vocab import VOCAB_SIZE
+        from mlx_decoder import MLXDecoder
+        model=GPT2LMHeadModel(GPT2Config(vocab_size=VOCAB_SIZE,n_positions=32,n_embd=64,n_layer=2,n_head=4,activation_function="gelu_new")).eval()
+        with torch.inference_mode():
+            for bits in (0,8,4):
+                native=MLXDecoder(model,bits=bits)
+                p=SlotProjection(native,{40,42})
+                fast,slow=CachedDecoder(native,p),CachedDecoder(model)
+                for slot,ids in enumerate(([1,2],[1,2,3],[1,2,3,4],[9,8,7])):
+                    slot%=3
+                    a=fast.logits(ids,slot,compact=True)
+                    b=slow.logits(ids)[p.rows[slot]]
+                    self.assertTrue(torch.isfinite(a).all())
+                    if bits==0:self.assertTrue(torch.allclose(a,b,atol=2e-4,rtol=1e-3))
