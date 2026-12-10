@@ -10,7 +10,7 @@ ADAPTIVE_SHAPE_M2=dict(neural_live=True,device='mlx',precision='float16',
     free_generated_timing=True,continuous_intent=True,drums='off')
 EXPRESSIVE_M2={**ADAPTIVE_SHAPE_M2,'independent_expression':True,'preload_sf2':True,
     'block':1024,'responsive_requests':True,'responsive_floor':.35,'expressive_render':True,
-    'thematic_live':True}
+    'thematic_live':True,'role_seating':True}
 PRESETS={'adaptive-shape-m2':ADAPTIVE_SHAPE_M2,'expressive-m2':EXPRESSIVE_M2}
 
 def parse_live_args(parser,argv=None):
