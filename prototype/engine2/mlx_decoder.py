@@ -140,6 +140,12 @@ class MLXDecoder:
         self.mx.eval(logits,cache[1])
         return self._host(logits),cache
 
+    def truncate_cache(self,past,length):
+        if self.cache_mode!='block' or past is None or not 0<=length<=past[0]:
+            raise ValueError("rollback requires valid block cache")
+        # Keep allocated buffers; _hidden only attends to the valid prefix.
+        return length,past[1]
+
     def verify_tokens(self,ids,past,row_sets):
         """Teacher-forced batched next-token logits, not speculative sampling.
         Each position predicts the token after the given input position.
