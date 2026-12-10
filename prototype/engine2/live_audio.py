@@ -208,16 +208,19 @@ class Scheduler:
 
 
 class LiveAudio:
-    def __init__(self,soundfont,programs,rate=48000,block=256,*,quality="light",patches=None,sfizz_lib=None,max_sfz=3,recorder=None):
+    def __init__(self,soundfont,programs,rate=48000,block=256,*,quality="light",patches=None,sfizz_lib=None,max_sfz=3,recorder=None,preload_sf2=False):
         import sounddevice as sd
         from audio_bank import Bank
         self.rate=rate
         self.block_size=block
         self.scheduler=Scheduler(rate,programs,recorder)
-        self.synth=Bank(soundfont,self.scheduler.channels,rate,block,quality,patches,sfizz_lib,max_sfz)
+        self.synth=Bank(soundfont,self.scheduler.channels,rate,block,quality,patches,sfizz_lib,max_sfz,preload_sf2=preload_sf2)
         self.flags=0
         self.callback_load=0.
         self.callback_peak=0.
+        self.callback_count=0
+        self.callback_overruns=0
+        self.callback_worst=None
         try:
             self.stream=sd.OutputStream(samplerate=rate,channels=2,dtype="float32",
                 blocksize=block,latency="low",callback=self.callback)
@@ -234,7 +237,14 @@ class LiveAudio:
         self.scheduler.block(timing.outputBufferDacTime,frames,self.synth,write)
         load=(time.perf_counter()-begin)*self.rate/max(1,frames)
         self.callback_load=.95*self.callback_load+.05*load
-        self.callback_peak=max(self.callback_peak,load)
+        self.callback_count+=1
+        if load>=1.:self.callback_overruns+=1
+        if load>self.callback_peak:
+            self.callback_peak=load
+            self.callback_worst=dict(time=time.monotonic(),frames=frames,seconds=load*frames/self.rate,load=load)
+
+    def callback_diagnostics(self):
+        return dict(callback_count=self.callback_count,callback_overruns=self.callback_overruns,callback_worst=self.callback_worst)
 
     def schedule_lead(self):
         # Reserve time for already queued output buffers. A scheduled drum must
