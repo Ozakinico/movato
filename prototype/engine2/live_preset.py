@@ -11,7 +11,9 @@ ADAPTIVE_SHAPE_M2=dict(neural_live=True,device='mlx',precision='float16',
 EXPRESSIVE_M2={**ADAPTIVE_SHAPE_M2,'independent_expression':True,'preload_sf2':True,
     'block':1024,'responsive_requests':True,'responsive_floor':.35,'expressive_render':True,
     'thematic_live':True,'role_seating':True}
-PRESETS={'adaptive-shape-m2':ADAPTIVE_SHAPE_M2,'expressive-m2':EXPRESSIVE_M2}
+EMBODIED_M2={**EXPRESSIVE_M2,'bars':1,'performer_touch':True,'responsive_floor':.25,
+    'responsive_warmup':3,'responsive_min_seconds':.55,'register_voicing':True}
+PRESETS={'adaptive-shape-m2':ADAPTIVE_SHAPE_M2,'expressive-m2':EXPRESSIVE_M2,'embodied-m2':EMBODIED_M2}
 
 def parse_live_args(parser,argv=None):
     """Apply preset defaults before parsing explicit overrides."""
