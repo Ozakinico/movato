@@ -8,6 +8,7 @@ import time
 from neural_score import clean_raw,role_priors
 
 def generate_live(model,req,seed,programs,deadline,cancelled=None):
+    started=time.monotonic()
     v=req.intent
     raw=model.generate(req.seconds,seed,programs=programs,profile=v.profile,bpm=v.bpm,
         tonal=req.tonal,history=req.history,history_seconds=req.history_seconds,
@@ -18,11 +19,16 @@ def generate_live(model,req,seed,programs,deadline,cancelled=None):
     stats['deadline_met']=stats['deadline_margin_seconds']>=0
     stats['rtf']=stats.get('seconds',0.)/req.seconds
     stats['requested_sequence']=req.sequence
+    stats['worker_seconds']=time.monotonic()-started
     # An incomplete decoding must not masquerade as a completed musical phrase.
     if stats.get('stop')!='horizon' or not stats['deadline_met'] or (cancelled and cancelled()):
         return (),stats
     notes,edits=clean_raw(tuple(n for n in raw if not n.locked),req.seconds,programs)
     stats['cleanup']=edits
+    stats['deadline_margin_seconds']=deadline-time.monotonic()
+    stats['deadline_met']=stats['deadline_margin_seconds']>=0
+    stats['worker_seconds']=time.monotonic()-started
+    if not stats['deadline_met'] or (cancelled and cancelled()):return (),stats
     return notes,stats
 
 def bridge(phrase,intent,bars,programs):
