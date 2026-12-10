@@ -112,6 +112,8 @@ def summarize(rows):
         rejected_reasons=dict(Counter(x.get('planner_reason','unknown') for x in phrases if x['phrase']!='model')),
         completion_reasons=dict(Counter(x.get('completion_reason','unknown') for x in results.values())),
         audio_flags=last.get('audio_flags') if last else None,
+        audio_peak=last.get('audio_peak') if last else None,
+        clipped_blocks=last.get('clipped_blocks') if last else None,
         late_events=last.get('late_events') if last else None,
         callback_peak=max((x.get('callback_peak',0.) for x in rows),default=0.),
         callback_count=max(callback_counts) if callback_counts else None,
