@@ -35,7 +35,11 @@ def benchmark(model,bpm=108,bars=2,windows=6,seed=42,programs=(40,42,48,73,60),m
         rows.append(dict(index=i+1,source=phr.source if phr.source=='model' else 'bridge',
             accepted=accepted,scheduled_notes=len(phr.notes),**diag))
     rtf=sorted(x['rtf'] for x in rows)
-    return dict(p95_rtf=rtf[math.ceil(.95*len(rtf))-1],median_seconds=statistics.median(x['seconds'] for x in rows),deadline_fraction=sum(x['deadline_met'] for x in rows)/windows,bpm=bpm,bars=bars,phrase_seconds=duration,deadline_seconds=duration-margin,
+    event_count=sum(x.get('events',0) for x in rows)
+    calls=sum(x.get('forward_calls',0) for x in rows)
+    elapsed=sum(x.get('seconds',0.) for x in rows)
+    forward=sum(x.get('forward_host_seconds',0.) for x in rows)
+    return dict(total_generated_events=event_count,total_forward_calls=calls,events_per_second=event_count/elapsed if elapsed else None,forward_calls_per_second=calls/elapsed if elapsed else None,mean_forward_ms=1000*forward/calls if calls else None,p95_rtf=rtf[math.ceil(.95*len(rtf))-1],median_seconds=statistics.median(x['seconds'] for x in rows),deadline_fraction=sum(x['deadline_met'] for x in rows)/windows,bpm=bpm,bars=bars,phrase_seconds=duration,deadline_seconds=duration-margin,
         windows=windows,ai_windows=p.model_phrases-1,bridge_windows=p.fallback_phrases,
         ai_fraction=(p.model_phrases-1)/windows,median_rtf=statistics.median(x['rtf'] for x in rows),
         max_rtf=max(x['rtf'] for x in rows),rows=rows,
