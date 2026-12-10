@@ -177,7 +177,7 @@ class SfizzVoice:
 
 class Bank:
     """Routing by channel. All loading and construction occur off the audio callback."""
-    def __init__(self,soundfont,channels,rate,block,quality="light",patches=None,sfizz_lib=None,max_sfz=3):
+    def __init__(self,soundfont,channels,rate,block,quality="light",patches=None,sfizz_lib=None,max_sfz=3,*,preload_sf2=False):
         import numpy as np
         self.np=np
         self.fluid=None
@@ -202,7 +202,7 @@ class Bank:
                 opts={"synth.polyphony":q.voices,"synth.cpu-cores":1,
                       "synth.chorus.active":q.chorus,"synth.reverb.active":int(quality=="light"),
                       "synth.reverb.level":q.reverb,"synth.reverb.room-size":.45,
-                      "synth.reverb.damp":.5,"synth.dynamic-sample-loading":1}
+                      "synth.reverb.damp":.5,"synth.dynamic-sample-loading":int(not preload_sf2)}
                 self.fluid=fluidsynth.Synth(gain=q.gain,samplerate=float(rate),channels=16,**opts)
                 sfid=self.fluid.sfload(str(soundfont))
                 if sfid<0:
