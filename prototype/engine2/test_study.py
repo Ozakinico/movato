@@ -70,3 +70,33 @@ class StudyTests(unittest.TestCase):
             out=performance_panel(CV,np.zeros((h,w,3),dtype=np.uint8),ctl,planner,0.,False,
                 tracked=False,usable=False,arms=0,model_status='loading',model_ready=False,guided=True)
             self.assertEqual(out.shape,(h+208,640,3))
+
+    def test_japanese_trial_cues_preserve_task_ids(self):
+        from live_preset import trial_task,trial_instruction,TRIAL_TASKS_JA
+        for i in range(9):
+            task=trial_task(i,8)
+            localized=trial_instruction(task,'ja')
+            self.assertEqual(localized[0],task[0])
+            self.assertEqual(localized[1],TRIAL_TASKS_JA[task[0]])
+            self.assertTrue(any(ord(ch)>127 for ch in localized[1]))
+            self.assertEqual(trial_instruction(task,'en'),task)
+
+    def test_japanese_hud_uses_unicode_renderer(self):
+        from unittest.mock import patch
+        class CV:
+            LINE_AA=0
+            @staticmethod
+            def circle(*args):pass
+            @staticmethod
+            def rectangle(*args):pass
+        ctl=SimpleNamespace(state='PERFORMING',intent=Intent())
+        planner=SimpleNamespace(active_at=lambda _:None,model_phrases=0)
+        with patch('ui_text.unicode_label') as draw:
+            out=performance_panel(CV,np.zeros((480,640,3),dtype=np.uint8),ctl,planner,0.,False,
+                tracked=False,usable=False,arms=0,model_status='model ready',model_ready=True,
+                trial=('7/24','画面内で腕を左右に大きく広げ、戻す'),guided=True,japanese_font='test-font')
+        labels=[call.args[1] for call in draw.call_args_list]
+        self.assertIn('画面内で腕を左右に大きく広げ、戻す',labels)
+        self.assertIn('両肩と手を画面内に戻す',labels)
+        self.assertIn('強弱',labels)
+        self.assertEqual(out.shape,(688,640,3))
