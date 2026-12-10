@@ -277,7 +277,7 @@ class LiveAudio:
 
     def callback_diagnostics(self):
         return dict(callback_count=self.callback_count,callback_overruns=self.callback_overruns,callback_worst=self.callback_worst,
-                    performer_touch=self.scheduler.touch.diagnostics() if self.scheduler.touch is not None else None)
+                    performer_touch=self.scheduler.touch.diagnostics() if getattr(self.scheduler,'touch',None) is not None else None)
 
     def schedule_lead(self):
         # Reserve time for already queued output buffers. A scheduled drum must
