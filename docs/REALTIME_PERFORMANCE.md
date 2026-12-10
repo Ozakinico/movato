@@ -197,13 +197,25 @@ Apple runnerが利用できない場合、M2で実機検証する。目標は維
 
 `--trial-windows N` は最初の起動フレーズ1つを除いてN区間をスケジュールし、最終区間の終了後に停止。 `--guided-trial` は自然な動き、小さく滑らか、広く滑らか、低い手、高い手、鋭い動き、連続的な滑らかさ、自由演奏の8タスクを表示する。自動でIntentを変更する機能ではない。比較上の補助で、タスク順序は固定、個々の動作の因果効果や聴感品質を証明しない。実験時はモデルready表示を待ち、Enterで開始。途中のhold/reset/endは統合性能合格判定から除外。
 
-    python live.py --preset adaptive-shape-m2 --bpm 108 --trial-windows 12 --soundfont "$HOME/movato-sounds/generaluser.sf2" --log auditions/live-smoke.json --record auditions/live-smoke
-    python summarize_live_perf.py auditions/live-smoke.json
-    python live.py --preset adaptive-shape-m2 --bpm 108 --trial-windows 100 --guided-trial --seed 1042 --soundfont "$HOME/movato-sounds/generaluser.sf2" --log auditions/live-guided-108.json --record auditions/live-guided-108
-    python summarize_live_perf.py auditions/live-guided-108.json --require-target --output auditions/live-guided-108-summary.json
+    python live.py --preset adaptive-shape-m2 --bpm 108 --trial-windows 12 --soundfont "$HOME/movato-sounds/generaluser.sf2" --log auditions/live-smoke-perf.json --record auditions/live-smoke
+    python summarize_live_perf.py auditions/live-smoke-perf.json
+    python live.py --preset adaptive-shape-m2 --bpm 108 --trial-windows 100 --guided-trial --seed 1042 --soundfont "$HOME/movato-sounds/generaluser.sf2" --log auditions/live-guided-108-perf.json --record auditions/live-guided-108
+    python summarize_live_perf.py auditions/live-guided-108-perf.json --require-target --output auditions/live-guided-108-summary.json
 
 schema2 log: request/complete/consumed phraseをepochとsequenceで照合。startup、bridge、fallback、stale/empty/intent rejectionを区別。worker RTF、採用区間と全完了試行のRTF、camera frame timing、追跡率、intent差、CC11指令、scheduled music分布、guided task別指標を記録。統合目標は100区間以上、AI>=.99、従来/worker median RTF<=.3、camera/feature samplesあり、audio flags/late=0、callback peak<1、完了済み単一の中断なしtrial、全AI区間のrequest対応、errorなし。旧schemaは診断のみ。追跡率やgesture task結果は追加診断であり別途聴感/操作評価が必要。MIDI/dispatch JSONは実音声録音ではない。camera画像は保存しない。
 
 `--responsive-requests` は別実験として追加。8回成功後、過去24回のworker RTF P95×1.5、実時間最大×1.1、対象区間長×.65、1秒の最大値を計算余裕として確保し、lookahead+.12を加えた時点までrequestを遅らせる。失敗・未準備fallbackで推定をクリアし即時submissionへ戻す。締切や音符数を変えず、身体入力が新しい段階で生成することを目的とする。既定では無効。統合試験に合格後、同じ条件にこのフラグを足してrequest-to-phrase時間と意図差を比較する。性能向上・音質改善は未確認。
 
 現在の研究重点: 統合性能の達成→身体操作への追従性→メロディ/和声/リズム/楽器役割の聴感評価→長期モチーフ・楽曲構成。論理transportの性能達成と実演奏完成を混同しない。
+
+
+#### 2026-12-11 統合試験の修正
+
+M2で34/34テスト合格（5.722s、skipなし）。初回実演奏では旧手順の --log と --record が同じJSONに書き込んだため、性能ログをdispatch記録で上書き。残存したdispatch/MIDIからはAI採用率、RTF、audio flags等を復元できない。記録771音、155.30秒、3楽器（40:350、42:165、48:256）、control 741サンプル。67/91/150 BPMの3回の開始、複数のENDING/RELEASINGを確認。108 BPM連続試験としては評価不可。原因を速度不足と断定しない。ファイル衝突を起動前に拒否し、集計ツールはdispatch形式に明示エラーを返す。
+
+ガイド付き試験のみEnter開始・固定テンポ・身体による開始/終了/hold/direct strikeを無効にした。通常の演奏は従来どおり。Qで中断可。まず12窓で確認後、同じ条件で100窓を実施。新しいファイル名を用いて旧記録を保全する。
+
+    python live.py --preset adaptive-shape-m2 --bpm 108 --seed 1042 --trial-windows 12 --guided-trial --soundfont "$HOME/movato-sounds/generaluser.sf2" --log auditions/live-guided-smoke-v3-perf.json --record auditions/live-guided-smoke-v3
+    python summarize_live_perf.py auditions/live-guided-smoke-v3-perf.json --output auditions/live-guided-smoke-v3-summary.json
+
+短時間試験のtarget_met=falseは正常（100窓未満）。100窓では --require-target を使う。実機未検証、合格目標は変更なし。
