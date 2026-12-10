@@ -6,19 +6,25 @@ selected roles, with no candidate search or per-role serial inference.
 from dataclasses import replace
 import time
 from neural_score import clean_raw,role_priors
+from live_context import sketch,context_stats,role_targets
 
-def generate_live(model,req,seed,programs,deadline,cancelled=None):
+def generate_live(model,req,seed,programs,deadline,cancelled=None,*,context_mode='rolling',balance=0.):
     started=time.monotonic()
     v=req.intent
+    if context_mode not in ('rolling','sketch'):raise ValueError('invalid context mode')
+    history=sketch(req.history,req.history_seconds,v.bpm,programs,v.density) if context_mode=='sketch' else req.history
     raw=model.generate(req.seconds,seed,programs=programs,profile=v.profile,bpm=v.bpm,
-        tonal=req.tonal,history=req.history,history_seconds=req.history_seconds,
+        tonal=req.tonal,history=history,history_seconds=req.history_seconds,
         register=v.register,articulation=v.articulation,tension=v.tension,density=v.density,flow=v.flow,
-        program_priors=role_priors(programs),max_events=256,fast=True,deadline=deadline,cancelled=cancelled)
+        program_priors=role_priors(programs),max_events=256,role_balance=balance,role_targets=role_targets(programs) if balance else None,fast=True,deadline=deadline,cancelled=cancelled)
     stats=dict(getattr(model,'last_stats',{}))
     stats['deadline_margin_seconds']=deadline-time.monotonic()
     stats['deadline_met']=stats['deadline_margin_seconds']>=0
     stats['rtf']=stats.get('seconds',0.)/req.seconds
     stats['requested_sequence']=req.sequence
+    stats['context_mode']=context_mode
+    stats['role_balance']=balance
+    stats['conditioning']=context_stats(history)
     stats['worker_seconds']=time.monotonic()-started
     # An incomplete decoding must not masquerade as a completed musical phrase.
     if stats.get('stop')!='horizon' or not stats['deadline_met'] or (cancelled and cancelled()):
