@@ -16,7 +16,7 @@ MODEL_REVISION="290d400b909bdea061c4f364826c5dadb5ad95ba"
 
 
 class Anticipatory:
-    def __init__(self, device="cpu", revision=None, offline=False, cpu_threads=None, precision="float32", bits=0, attention_impl="eager", mlx_cache="concat"):
+    def __init__(self, device="cpu", revision=None, offline=False, cpu_threads=None, precision="float32", bits=0, attention_impl="eager", mlx_cache="concat", mlx_fused=False):
         import torch
         from transformers import AutoModelForCausalLM
         self.torch=torch
@@ -37,6 +37,8 @@ class Anticipatory:
         if device=="mlx" and attention_impl!="eager":raise ValueError("MLX follows the checkpoint attention scaling")
         self.attention_impl=attention_impl
         self.mlx_cache=mlx_cache
+        if mlx_fused and device!="mlx":raise ValueError("fused path requires MLX")
+        self.mlx_fused=mlx_fused
         if mlx_cache not in ('concat','block') or (device!='mlx' and mlx_cache!='concat'):
             raise ValueError('block cache requires MLX')
         opts=dict(local_files_only=offline,trust_remote_code=False,use_safetensors=False,weights_only=True,revision=revision,attn_implementation=attention_impl)
@@ -44,7 +46,7 @@ class Anticipatory:
         self.revision=getattr(base.config,"_commit_hash",None) or revision
         if device=="mlx":
             from mlx_decoder import MLXDecoder
-            self.model=MLXDecoder(base,precision,bits,cache_mode=mlx_cache)
+            self.model=MLXDecoder(base,precision,bits,cache_mode=mlx_cache,fused=mlx_fused)
         else:
             self.model=base.to(device=device,dtype=getattr(torch,precision))
 
