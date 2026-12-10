@@ -66,6 +66,15 @@ def summarize(rows):
     delays=[1000*x['delay'] for x in direct if 'delay' in x]
     margins=[r.get('deadline_margin_seconds') for _,r,_ in matched if r.get('deadline_margin_seconds') is not None]
     lead=[x['origin']-q['time'] for x,_,q in matched if 'origin' in x and 'time' in q]
+    tasks={}
+    for task in dict.fromkeys(x.get('trial_task') for x in interactions if x.get('trial_task') not in (None,'startup')):
+        s=[x for x in interactions if x.get('trial_task')==task]
+        ms=[x['scheduled_music'] for x in ai_rows if x.get('trial_task')==task and x.get('scheduled_music',{}).get('notes',0)>0]
+        tasks[task]=dict(samples=len(s),tracked_fraction=sum(bool(x.get('tracked')) for x in s)/len(s),
+            median_intent={n:median([x['intent'][n] for x in s if x.get('tracked') and n in x.get('intent',{})]) for n in fields},
+            ai_phrases=len(ms),median_notes_per_second=median([x['notes_per_second'] for x in ms if x['notes_per_second'] is not None]),
+            median_pitch=median([x['mean_pitch'] for x in ms if x['mean_pitch'] is not None]),
+            median_note_duration_seconds=median([x['median_duration_seconds'] for x in ms if x['median_duration_seconds'] is not None]))
     stats=dict(schema=2 if modern else 1,preset=config.get('preset'),configuration=config,
         windows=count,ai_windows=ai,ai_fraction=ai/count if count else None,
         bridge_windows=sum(x['phrase']=='bridge' for x in phrases),
@@ -85,7 +94,7 @@ def summarize(rows):
         max_frame_p95_ms=max((x['performance_sample']['frame_p95_ms'] for x in samples),default=None),
         tracking_samples=len(track),tracking_fraction=sum(track)/len(track) if track else None,
         motion_feature_samples=sum(x.get('features') is not None for x in interactions),
-        intent_ranges=ranges,median_absolute_intent_delta=drift,request_to_phrase_median_seconds=median(lead),
+        intent_ranges=ranges,guided_tasks=tasks,median_absolute_intent_delta=drift,request_to_phrase_median_seconds=median(lead),
         profile_crossings=sum(bool((x.get('intent_delta') or {}).get('profile_changed')) for x in ai_rows),
         scheduled_ai_music=dict(notes=total,programs=dict(programs),
             dominant_share=max(programs.values(),default=0)/total if total else None,
