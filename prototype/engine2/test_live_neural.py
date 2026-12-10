@@ -142,3 +142,22 @@ class LiveNeuralTests(unittest.TestCase):
         self.assertEqual((b.bpm,b.drums),(144,'manual'))
         self.assertTrue(b.neural_live)
         self.assertFalse(b.speculative_duration)
+
+    def test_thematic_controls_preserve_motif_without_false_ai_success(self):
+        p=Planner(2);p.begin(10)
+        req=replace(p.request(Intent(),forecast=True),theme=(Event(0,.5,64,40),),harmony=((0,4,7),))
+        model=Fake()
+        notes,stats=generate_live(model,req,42,(40,42,48),time.monotonic()+10)
+        self.assertEqual(stats['theme_conditioned_notes'],1)
+        self.assertEqual(stats['new_generated_notes'],1)
+        self.assertEqual(len(notes),2)
+        self.assertFalse(any(n.locked for n in notes))
+        self.assertTrue(model.calls[0]['locked'][0].locked)
+        self.assertEqual(model.calls[0]['harmony_programs'],(42,48))
+        class Empty(Fake):
+            def generate(self,*args,**kwargs):
+                super().generate(*args,**kwargs)
+                return ()
+        notes,stats=generate_live(Empty(),req,42,(40,42,48),time.monotonic()+10)
+        self.assertEqual(notes,())
+        self.assertEqual(stats['new_generated_notes'],0)
