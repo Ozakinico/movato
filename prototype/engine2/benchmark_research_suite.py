@@ -56,6 +56,7 @@ def main():
     p.add_argument('--skip-parity',action='store_true')
     a=p.parse_args()
     if a.windows<1 or len(set(a.seeds))!=len(a.seeds):p.error('positive windows and distinct seeds required')
+    if a.long and a.skip_parity:p.error('--long requires parity verification')
     a.output.mkdir(parents=True,exist_ok=True)
     base=['--device','mlx','--precision','float16','--mlx-cache','block']
     if a.offline:base+=['--offline']
@@ -121,7 +122,8 @@ def main():
             name,_=min(eligible,key=lambda x:(-x[1]['ai_fraction'],x[1]['dominant_share'] if x[1]['dominant_share'] is not None else 1.,x[1]['median_rtf']))
             r,rc=execute('long-'+name,'benchmark_live_neural.py',base+configs[name]+['--bpm',str(a.bpm),'--seed',str(a.seeds[0]+1000),'--windows','100','--require-target','--include-notes'])
             if r:
-                report['long']={'config':name,'target_met':rc==0,**summarize_run(r)}
+                r['seed']=a.seeds[0]+1000
+                report['long']={'config':name,'performance_target_met':rc==0,**summarize_run(r)}
                 write_midi(r,a.output/('long-'+name+'.mid'))
             save()
     print(json.dumps({**report,'runs':{k:{i:v for i,v in r.items() if i!='rtf'} for k,r in report['runs'].items()}},indent=2))
