@@ -18,3 +18,37 @@ MPS/MLXは候補。CPUより速いと仮定せず同一checkpointの計測を先
 2小節4.444秒、5楽器、seed42/43。従来4.194/4.142秒、restricted 3.280/1.453秒。イベント生成速度中央値9.236→13.742 events/s（1.49倍）、RTF中央値.938→.533。乱数抽選の違いによりイベント数は従来39/38、改善45/20。両方式とも全窓horizon完了。Director 6小節は23.17秒、以前34.25秒だが別実行・音符数が異なるので厳密な速度比較ではない。実SF2ステムテストも成功。Mac実機の数値ではない。
 
 継続性能: python benchmark_live_neural.py --windows 6 --bpm 108 --device cpu --threads 2。実演算時間でdeadlineを適用し、2小節先読み・履歴ありのAI採用/bridge率を記録。warmupは除外。カメラ・音声負荷や最初のカウントインの速度は計測しない。144 BPMもCI比較。
+
+## 開発002: Mac実測を受けた最適化
+
+M2実測 (fb53095): original 6.17 events/s、restricted 9.21 events/s、中央値RTF 1.044→0.708。連続6窓のAI採用4/6、中央値RTF .807。MPSはindex_copy.out未対応で停止。カメラと音声の負荷は未計測。
+
+目標は維持: 108 BPM・2小節で中央値RTF <= .30（約1.33秒）、AI採用率 >= .99、カメラ・音声の同時安定稼働、音楽生成能力維持。100窓以上の連続試験を採用判定の最低条件とする。短時間の成功だけでは合格としない。
+
+- MPS: index_copyをscatterに置換し、標準高速経路は合法候補のみ保持。GPU出力をCPUへ1回転送し、細かなサンプリング処理をCPUで実行。
+- 既存の音楽制約をcompact logitsに適用。静的な投影行を再利用、グリッド・音価のguideをキャッシュ。KV cacheは同一prefixでのみ再利用、時刻再基準化や履歴変更時はリセット。
+- MLX: 固定GPT-2 checkpointの重みを使用するオプション実装。FP32を初期値とし、FP16/8bit/4bitを比較可能。量子化で出力分布が変わる可能性があるため標準値にはしない。
+- 生成取消をtoken境界まで細分化。note cleanupまで締切判定、実測ループjitterから音声スケジュール余裕を調整。生成密度や曲のテンポを性能のために自動低下させない。
+- ログにカメラ側フレーム間隔、FPS、audio callback、遅延イベント、AI採用/bridge、推論区間を記録。
+- 専用軽量モデルは既存checkpointの最適化・量子化・品質試験後も不足する場合の選択肢。学習・評価データなしで置き換えない。
+
+### Macでの再現手順
+
+    cd ~/movato
+    git pull --ff-only
+    cd prototype/engine2
+    source .venv/bin/activate
+    python -m pip install mlx==0.32.5
+    python -m unittest -v test_sampling test_live_neural test_live_budget
+    python benchmark_inference.py --device mps --output auditions/benchmark-mps.json
+    python benchmark_backend.py --device mlx --events 32 --require-parity --output auditions/mlx-fp32.json
+    python benchmark_backend.py --device mlx --precision float16 --output auditions/mlx-fp16.json
+    python benchmark_backend.py --device mlx --bits 8 --output auditions/mlx-int8.json
+    python benchmark_backend.py --device mlx --bits 4 --output auditions/mlx-int4.json
+    python benchmark_live_neural.py --device mlx --windows 100 --require-target --output auditions/mlx-live-100.json
+    python live.py --neural-live --device mlx --bars 2 --ensemble chamber --soundfont "$HOME/movato-sounds/generaluser.sf2" --log auditions/live-mlx.json
+    python summarize_live_perf.py auditions/live-mlx.json --require-target
+
+実演奏のログはQで終了して保存。比較時は同じ楽器、BPM、seed、音声設定、カメラ条件で行う。固定token試験はlogit分布と速度の比較であり聴感の代替ではない。host timingはGPU転送まで含むホスト側区間であり、GPU kernel profilerではない。M2実測、長時間の発熱、音質の聴感評価は未確認。
+
+MLX API: https://ml-explore.github.io/mlx/build/html/install.html
