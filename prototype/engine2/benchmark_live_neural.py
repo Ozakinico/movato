@@ -25,7 +25,7 @@ def note_metrics(notes,seconds):
         unique_onsets=len(onsets),max_simultaneous_onsets=max(onsets.values(),default=0),
         notes_by_program=dict(programs))
 
-def benchmark(model,bpm=108,bars=2,windows=6,seed=42,programs=(40,42,48,73,60),margin=.32,history_mode='rolling',context_mode='rolling',balance=0.,include_notes=False,role_mix=0.,phrase_shape=0.):
+def benchmark(model,bpm=108,bars=2,windows=6,seed=42,programs=(40,42,48,73,60),margin=.32,history_mode='rolling',context_mode='rolling',balance=0.,include_notes=False,role_mix=0.,phrase_shape=0.,speculative=False):
     if windows<1 or not 43<=bpm<=210 or not 0<margin<bars*240/bpm:raise ValueError('invalid benchmark configuration')
     if not 0<=role_mix<=1 or not 0<=phrase_shape<=4:raise ValueError('invalid adaptive guide')
     if not 0<=balance<=4:raise ValueError('invalid role balance')
@@ -34,7 +34,7 @@ def benchmark(model,bpm=108,bars=2,windows=6,seed=42,programs=(40,42,48,73,60),m
     p=Planner(bars);duration=p.duration(v)
     p.begin(0.)
     warm=p.request(v,forecast=True)
-    notes,stats=generate_live(model,warm,seed,programs,time.monotonic()+30.,context_mode=context_mode,balance=balance,role_mix=role_mix,phrase_shape=phrase_shape)
+    notes,stats=generate_live(model,warm,seed,programs,time.monotonic()+30.,context_mode=context_mode,balance=balance,role_mix=role_mix,phrase_shape=phrase_shape,speculative=speculative)
     if not p.complete(warm,notes):raise RuntimeError('warmup did not produce a complete phrase')
     p.take(-margin,v,lambda *_:(),lookahead=margin)
     frozen=None
@@ -52,7 +52,7 @@ def benchmark(model,bpm=108,bars=2,windows=6,seed=42,programs=(40,42,48,73,60),m
             req=replace(req,history=h,history_seconds=hsecs)
             p.pending=req
         deadline=time.monotonic()+duration-margin
-        ns,diag=generate_live(model,req,(seed+i+1)%2**32,programs,deadline,context_mode=context_mode,balance=balance,role_mix=role_mix,phrase_shape=phrase_shape)
+        ns,diag=generate_live(model,req,(seed+i+1)%2**32,programs,deadline,context_mode=context_mode,balance=balance,role_mix=role_mix,phrase_shape=phrase_shape,speculative=speculative)
         accepted=p.complete(req,ns)
         previous=p.current
         phr=p.take(target-margin,v,lambda intent,n:bridge(previous,intent,n,programs),lookahead=margin)
@@ -65,7 +65,7 @@ def benchmark(model,bpm=108,bars=2,windows=6,seed=42,programs=(40,42,48,73,60),m
     calls=sum(x.get('forward_calls',0) for x in rows)
     elapsed=sum(x.get('seconds',0.) for x in rows)
     forward=sum(x.get('forward_host_seconds',0.) for x in rows)
-    return dict(context_mode=context_mode,role_balance=balance,role_mix=role_mix,phrase_shape=phrase_shape,history_mode=history_mode,total_generated_events=event_count,total_forward_calls=calls,events_per_second=event_count/elapsed if elapsed else None,forward_calls_per_second=calls/elapsed if elapsed else None,mean_forward_ms=1000*forward/calls if calls else None,p95_rtf=rtf[math.ceil(.95*len(rtf))-1],median_seconds=statistics.median(x['seconds'] for x in rows),deadline_fraction=sum(x['deadline_met'] for x in rows)/windows,bpm=bpm,bars=bars,phrase_seconds=duration,deadline_seconds=duration-margin,
+    return dict(speculative=speculative,draft_attempts=sum(x.get('draft_attempts',0) for x in rows),draft_accepted=sum(x.get('draft_accepted',0) for x in rows),context_mode=context_mode,role_balance=balance,role_mix=role_mix,phrase_shape=phrase_shape,history_mode=history_mode,total_generated_events=event_count,total_forward_calls=calls,events_per_second=event_count/elapsed if elapsed else None,forward_calls_per_second=calls/elapsed if elapsed else None,mean_forward_ms=1000*forward/calls if calls else None,p95_rtf=rtf[math.ceil(.95*len(rtf))-1],median_seconds=statistics.median(x['seconds'] for x in rows),deadline_fraction=sum(x['deadline_met'] for x in rows)/windows,bpm=bpm,bars=bars,phrase_seconds=duration,deadline_seconds=duration-margin,
         windows=windows,ai_windows=p.model_phrases-1,bridge_windows=p.fallback_phrases,
         ai_fraction=(p.model_phrases-1)/windows,median_rtf=statistics.median(x['rtf'] for x in rows),
         max_rtf=max(x['rtf'] for x in rows),rows=rows,
@@ -87,12 +87,14 @@ def main():
     p.add_argument('--role-balance',type=float,default=0.)
     p.add_argument('--role-mix',type=float,default=0.)
     p.add_argument('--phrase-shape',type=float,default=0.)
+    p.add_argument('--speculative-duration',action='store_true')
     p.add_argument('--include-notes',action='store_true',help='save scheduled notes for listening tests')
     p.add_argument('--require-target',action='store_true',help='fail if RTF > .3, AI fraction < .99, or fewer than 100 windows')
     a=p.parse_args()
+    if a.speculative_duration and (a.device!='mlx' or a.mlx_cache!='block'):p.error('speculation requires MLX block cache')
     if a.require_target and a.history_mode!='rolling':p.error('target verification requires rolling history')
     m=Anticipatory(a.device,offline=a.offline,cpu_threads=a.threads,precision=a.precision,bits=a.bits,mlx_cache=a.mlx_cache,mlx_fused=a.mlx_fused,mlx_quant_scope=a.mlx_quant_scope)
-    r=benchmark(m,a.bpm,a.bars,a.windows,a.seed,margin=a.margin,history_mode=a.history_mode,context_mode=a.context_mode,balance=a.role_balance,include_notes=a.include_notes,role_mix=a.role_mix,phrase_shape=a.phrase_shape)
+    r=benchmark(m,a.bpm,a.bars,a.windows,a.seed,margin=a.margin,history_mode=a.history_mode,context_mode=a.context_mode,balance=a.role_balance,include_notes=a.include_notes,role_mix=a.role_mix,phrase_shape=a.phrase_shape,speculative=a.speculative_duration)
     r.update(seed=a.seed,device=a.device,precision=a.precision,bits=a.bits,mlx_cache=a.mlx_cache,mlx_fused=a.mlx_fused,mlx_quant_scope=a.mlx_quant_scope,threads=a.threads,revision=m.revision)
     a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(json.dumps(r,indent=2))
     print(json.dumps({**r,'rows':[{k:v for k,v in x.items() if k!='notes'} for x in r['rows']]}))
