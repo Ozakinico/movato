@@ -23,7 +23,7 @@ from camera import scan,discover,choose,open_selected
 from camera_names import backend_name,ascii_name,title
 from transport import ConductorClock,FermataGesture
 from colors import add_colors
-from recording import Recorder,validate_output_paths
+from recording import Recorder,validate_output_paths,recording_paths
 from calibration import Calibration,conduct_gate
 from harmony_plan import plan_harmony
 from rhythm import next_slot,align_generated,accompaniment
@@ -169,9 +169,13 @@ def main():
     p.add_argument("--rate",type=int,default=48000)
     p.add_argument("--record",type=Path,help="optional MIDI and dispatched-note JSON recording base path")
     p.add_argument("--log",type=Path,default=Path("auditions/live.json"))
+    p.add_argument("--protect-output",action="store_true",help="refuse to overwrite existing session files")
     a=parse_live_args(p)
     try:
         validate_output_paths(a.log,a.record)
+        if a.protect_output:
+            for path in (a.log,*(recording_paths(a.record) if a.record else ())):
+                if path.exists() or path.is_symlink():raise ValueError(f'Output already exists: {path}')
     except ValueError as exc:
         p.error(str(exc))
     if a.trial_windows<0:p.error('--trial-windows must be nonnegative')
