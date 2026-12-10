@@ -286,3 +286,26 @@ P0–P2 expressive-m2のM2実機結果は未取得。Linux unit-testsとCPU sust
     python summarize_live_perf.py auditions/live-expressive-v6-perf.json --output auditions/live-expressive-v6-summary.json
 
 次の試験は両肩と両手が動作範囲全体で画面に収まる位置で開始する。24窓完了後に自動終了（startup 1窓を含む約111秒の演奏）。Qで任意中断可。追跡率だけでなく、動作が音楽として気持ちよく反映されるか確認。旧ログは保全する。
+
+
+### Expressive v6 → embodied-m2：操作主体感を最優先する改修
+
+**実機結果（108 BPM、2 bars、seed 1042、24 sustained windows）:** 23/24 AI、1 bridge (intent_articulation)、完走、deadline miss 0、callback 6053/overrun 0/flags 0/late 0、peak callback .504。MIDI/dispatch 483音、約111秒。tracking 476/476、usable expression 475/476。worker median .283秒、p95 .448秒、RTF .06362/.10080。request→phrase median 1.924秒、p95 4.693秒。same-task 16/23。target_met=false は100窓・99%等の厳密ゲート未達。ユーザーの聴感: 腕を振ることは楽しいが、動作と音楽が分離しており、自分で変化を生む感覚は弱い。音楽の変化自体は分かりやすい。
+
+**診断:** 追跡・推論より、運動から発音への結合が優先課題。低→高動作でregister中央値 .230→.502 に対し予定平均音高中央値 56.84→57.00。小→大でdensity .485→.604 に対し notes/s 6.30→3.825。滑らか→鋭いでarticulation .274→.490 に対し予定音長中央値 .27→.6625秒。少数の窓、音楽文脈・時系列の交絡あり。因果評価ではない。
+
+**新プリセット embodied-m2（既存 expressive-m2 を変更しない）:**
+- AIは1小節単位で生成、前の確定小節＋現在の予定小節の文脈を維持。完全な主題を短い窓の65%以内へ収め、余白を新規生成に残す。過剰圧縮が必要なら主題なし。生成の先読みは3回の成功後、観測された最悪値とp95に基づく予約（最小 .55秒、floor .25）。起動直前の無益なAIリクエストは避ける。
+- 演奏者層: カメラ観測→Touch→audio callback、平滑化時定数75ms。両腕の広さ・速度から強弱、動きの鋭さから音価を制御。CC11は現在鳴っている音にも適用。打点は200msの減衰アクセント、追加音符なし。発音時にAI音符のvelocity、予定note-offを短縮（音高・発音位置は保持）。直接入力・ドラムはnote-on変換対象外。役割別CC11で高低・伴奏の比重を変える。認識が古い場合は中立に戻す。
+- 主旋律の音域は小節全体のオクターブ移動で制御（範囲・SFZ keyswitch・locked・主題保護、音程関係は維持）。大きな動作によって既に完成した生成を捨てないよう、演奏層で扱う軸の破棄条件を緩和。調性・新規音符・deadline・epoch・target条件は維持。AIの文脈は予定された楽譜であり、発音時の強弱・短縮後の音価ではない。
+- HUDは日本語の動作と予期する音楽的効果、現在の演奏入力値を表示。CC11実ディスパッチをMIDI/JSONに追加。ログでcapture read完了→DAC予定コールバック遅延、アクセント、変換音符数、CC11範囲を集計。マイク計測ではない。
+- v6の475サンプルに新しい静的マッピング式を適用した試算（平滑化、実際の発音、打点を除く）: 小→大のlead CC11中央値71→89、低→高47→64.5、鋭い→滑らかの予定ゲート係数.587→.928。実機での音量・音価・主体感の達成とは区別。
+- 新たな回帰テスト: 入力方向性、note-on直前の反映、直接入力/ドラム保持、古い追跡の失効、reset、CC11 MIDI出力、厳密なtarget、音域、予約時間、文脈・主題。CI実行待ち。カメラ・実音源・MLXでの確認は未実施。
+
+実機 v7（48窓＋startup、約109秒）:
+
+    python -m unittest -v test_performer_touch test_live test_live_budget test_live_neural test_recording test_study
+    python live.py --preset embodied-m2 --performance-ui --ui-language ja --bpm 108 --seed 1042 --trial-windows 48 --guided-trial --protect-output --soundfont "$HOME/movato-sounds/generaluser.sf2" --log auditions/live-embodied-v7-perf.json --record auditions/live-embodied-v7
+    python summarize_live_perf.py auditions/live-embodied-v7-perf.json --output auditions/live-embodied-v7-summary.json
+
+成功判断は「動いた瞬間の音の強弱・打点」「止めた時との違い」「自分で表現を生み出せる感覚」と、実機の音声途切れ・生成率・遅延。48窓なので100窓gateの target_met がfalseでも当然。短い窓が音楽の断片化を招く場合は --bars 2 で演奏層を保ったまま検証可能。製品の受入を優先し、従来AIとの比較は必須にしない。
