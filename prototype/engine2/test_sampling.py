@@ -177,6 +177,9 @@ class SamplingTests(unittest.TestCase):
             self.assertEqual(db.past[0],len(ids))
 
     def test_dynamic_role_balance_compact_matches_reference(self):
+        import sys
+        from pathlib import Path
+        sys.path.insert(0,str(Path(__file__).parent/'vendor'))
         from guidance import SamplingGuidance
         from anticipation.vocab import NOTE_OFFSET,TIME_OFFSET,DUR_OFFSET,REST
         from live_context import role_targets
@@ -188,5 +191,26 @@ class SamplingTests(unittest.TestCase):
         a=guide(torch.zeros(REST+1),2,0,prefix,hist)
         b=guide.compact(torch.zeros(len(programs)*128+1),2,0,prefix,hist,programs)
         expected=torch.cat([a[NOTE_OFFSET+p*128:NOTE_OFFSET+(p+1)*128] for p in programs]+[a[REST:REST+1]])
-        self.assertTrue(torch.allclose(a.new_tensor(expected),b))
+        self.assertTrue(torch.allclose(expected,b))
         self.assertGreater(float(b[60]),float(b[256+60]))
+
+    def test_mlx_batched_target_verification_matches_sequential(self):
+        try:import mlx.core
+        except ImportError:self.skipTest("optional MLX unavailable")
+        from transformers import GPT2Config,GPT2LMHeadModel
+        from mlx_decoder import MLXDecoder
+        cfg=GPT2Config(vocab_size=128,n_positions=32,n_embd=32,n_layer=2,n_head=4,
+                       activation_function='gelu_new',scale_attn_by_inverse_layer_idx=True)
+        cfg._attn_implementation='eager'
+        model=GPT2LMHeadModel(cfg).eval()
+        m=MLXDecoder(model,cache_mode='block')
+        m.cache_step=4
+        prefix=[1,2,3];suffix=[4,5,6,7,8,9]
+        rows=[tuple(range(i,i+10)) for i in range(len(suffix))]
+        _,past=m.decode_logits(prefix,None)
+        actual,past=m.verify_tokens(suffix,past,rows)
+        _,p=m.decode_logits(prefix,None)
+        for token,row,a in zip(suffix,rows,actual):
+            b,p=m.decode_logits([token],p,row)
+            self.assertTrue(torch.allclose(a,b,atol=2e-4,rtol=1e-3))
+        self.assertEqual(past[0],p[0])
