@@ -108,7 +108,13 @@ def main():
                 report['parity'][label]={'returncode':rc,'candidate':r['candidate'],'quality':{k:v for k,v in r['quality'].items() if k!='rows'}}
                 if rc==0:parity_ok.add(label)
             save()
+    if a.v2 and not a.skip_parity and 'fp16' in parity_ok:
+        r,rc=execute('parity-verify2','benchmark_verification.py',['--blocks','1','2','--require-parity']+(['--offline'] if a.offline else []))
+        if r:report['parity']['verify2']={'returncode':rc,'rows':r['rows']}
+        if rc==0:parity_ok.add('verify2')
+        save()
     if a.v2:
+        if not a.skip_parity and 'verify2' not in parity_ok:configs.pop('adaptive-spec',None)
         for scope in ('mlp','attention','head'):
             if 'int8-'+scope in parity_ok:
                 configs['adaptive-int8-'+scope]=adaptive+['--bits','8','--mlx-quant-scope',scope]
