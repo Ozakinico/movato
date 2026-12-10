@@ -214,3 +214,52 @@ class SamplingTests(unittest.TestCase):
             b,p=m.decode_logits([token],p,row)
             self.assertTrue(torch.allclose(a,b,atol=2e-4,rtol=1e-3))
         self.assertEqual(past[0],p[0])
+
+    def test_adaptive_role_mix_preserves_pitch_ratios_mass_and_masks(self):
+        import sys
+        from pathlib import Path
+        sys.path.insert(0,str(Path(__file__).parent/'vendor'))
+        from guidance import SamplingGuidance
+        from anticipation.vocab import TIME_OFFSET,NOTE_OFFSET,DUR_OFFSET,REST
+        from live_context import role_targets
+        programs=(40,42,48)
+        guide=SamplingGuidance("balanced",108,programs,role_mix=.4,role_targets=role_targets(programs))
+        h=[x for i in range(12) for x in (TIME_OFFSET+i*10,DUR_OFFSET+4,NOTE_OFFSET+48*128+60)]
+        logits=torch.cat([torch.full((256,),-20.),torch.zeros(128),torch.tensor([2.])])
+        logits[0]=-float('inf');logits[129]=1.;logits[130]=2.
+        # Make both underrepresented voices highly unlikely before mixing.
+        logits[129:131]-=25
+        before=logits.clone()
+        guide._role_mixture(logits,programs,h)
+        self.assertTrue(torch.isneginf(logits[0]))
+        self.assertEqual(float(logits[-1]),float(before[-1]))
+        self.assertAlmostEqual(float(torch.logsumexp(logits[:-1],0)),float(torch.logsumexp(before[:-1],0)),places=5)
+        self.assertAlmostEqual(float(logits[130]-logits[129]),float(before[130]-before[129]),places=5)
+        self.assertGreater(float(logits[:128].logsumexp(0)),float(before[:128].logsumexp(0)))
+        masked=before.clone();masked[:384]=-float('inf')
+        guide._role_mixture(masked,programs,h)
+        self.assertTrue(torch.equal(masked[:-1],torch.full((384,),-float('inf'))))
+
+    def test_adaptive_guide_full_compact_equivalence(self):
+        import sys
+        from pathlib import Path
+        sys.path.insert(0,str(Path(__file__).parent/'vendor'))
+        from guidance import SamplingGuidance
+        from anticipation.vocab import NOTE_OFFSET,TIME_OFFSET,DUR_OFFSET,REST,VOCAB_SIZE
+        from anticipation.config import MAX_TIME,MAX_DUR
+        from live_context import role_targets
+        programs=(40,42,48)
+        g=SamplingGuidance("balanced",108,programs,role_mix=.4,phrase_shape=2.,role_targets=role_targets(programs),flow=.8)
+        h=[x for i in range(12) for x in (TIME_OFFSET+i*3,DUR_OFFSET+2,NOTE_OFFSET+48*128+60)]
+        prefix=[TIME_OFFSET+50,DUR_OFFSET+2]
+        rows=[torch.arange(TIME_OFFSET,TIME_OFFSET+MAX_TIME),torch.arange(DUR_OFFSET,DUR_OFFSET+MAX_DUR),
+            torch.tensor([NOTE_OFFSET+p*128+j for p in programs for j in range(128)]+[REST])]
+        for slot,r in enumerate(rows):
+            z=torch.linspace(-1,1,VOCAB_SIZE)
+            a=g(z.clone(),slot,0,prefix[:slot],h)[r]
+            b=g.compact(z[r].clone(),slot,0,prefix[:slot],h,programs)
+            self.assertTrue(torch.allclose(a,b,atol=1e-5,rtol=1e-5),slot)
+        d=torch.zeros(MAX_DUR)
+        g._shape(d,1,0,prefix,h)
+        self.assertLess(float(d[1]),float(d[20]))
+        self.assertTrue(torch.isfinite(d).all())
