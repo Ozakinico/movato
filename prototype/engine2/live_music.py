@@ -87,3 +87,14 @@ def register_voicing(notes,programs,intent,*,theme=(),patches=None):
     candidates=[0]+[shift for shift in (-12,12) if all(lo<=n.pitch+shift<=hi and n.pitch+shift not in forbidden for n in selected)]
     shift=min(candidates,key=lambda x:(abs(center+x-target)+3.5*abs(x)/12,abs(x)))
     return tuple(replace(n,pitch=n.pitch+shift) if n.program==lead and shift else n for n in notes),shift
+
+
+def fit_live_theme(theme,seconds,bpm):
+    """Fit the complete recalled motif into 65% of a short window, not a prefix."""
+    theme=tuple(theme)
+    if not theme or seconds*bpm/60>4.01:return theme
+    end=max(n.end for n in theme)
+    if end<=0:return ()
+    ratio=min(1.,seconds*.65/end)
+    if ratio<.50 or any(n.duration*ratio<.06 for n in theme):return ()
+    return tuple(replace(n,start=n.start*ratio,duration=n.duration*ratio) for n in theme)
