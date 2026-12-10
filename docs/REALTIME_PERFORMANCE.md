@@ -219,3 +219,23 @@ M2で34/34テスト合格（5.722s、skipなし）。初回実演奏では旧手
     python summarize_live_perf.py auditions/live-guided-smoke-v3-perf.json --output auditions/live-guided-smoke-v3-summary.json
 
 短時間試験のtarget_met=falseは正常（100窓未満）。100窓では --require-target を使う。実機未検証、合格目標は変更なし。
+
+
+### 統合 smoke v3 の結果と expressive-m2 実験（2026-12-11）
+
+M2実機36/36 test pass (11.922s)。108 BPM、guided 12窓、seed1042、camera+audioあり。AI採用12/12、startup fallback 1、RTF median .09110 / worker .09125 / P95 .16306、最小締切余裕3.710s。audio flags=0, late=0 だが callback peak 14.123 (256 frames/48kHzなら75.3ms相当)。発生時点は共有されたsummaryだけでは不明。カメラFPS median 14.39、tracking 54/250=.216、features 46/250、energy .45固定、CC11 88–93（6指令）。request-to-phrase median 4.659s。AI予定音314、program40:101/42:92/48:121、velocity72固定、短音率0。leadの同時同音のsupport重複が目立つ。100窓・callbackの既存目標は未達。聴感、操作性は別途評価。
+
+新プリセット `--preset expressive-m2` は従来のadaptive-shape-m2を基礎に以下を実験的に有効化する（従来プリセットやCLI既定は維持）。
+- P0: expression用に肩visibility .60、手首 .50、strict gestureの.65は維持。片腕別のフィルタ、短い欠落時の履歴保持（.22s、欠落データの捏造なし）、復帰判定.12s。片腕でも速度・活動量によるenergy更新。両腕の広がりが取得できるときは従来のspread mapping。strict tracking、expression tracking、usable features、腕数、pose/hand msを別々に記録。閾値を緩めたことによる追跡率上昇と実際の制御可能性を区別する。
+- P0: SF2 dynamic sample loadingを無効化し、サンプル読み込みをストリーム開始前に移す。1024 frame/48kHz（21.33ms）を初期実験値にする。音の質を下げる設定ではないがメモリ増加と直接演奏の待ち時間増加の可能性。callback総数、overrun数、最悪秒・frame数・時刻、クリップを記録。起動時のoverrunを隠さず、peak<1を維持。
+- P1: responsive requestsを有効化、8回成功後にreserve floor=.35とする（元の.65は維持）。P95×1.5、最大×1.1、最低1s、lookahead+.12を保持。失敗時は推定をリセット。物理的な動作から音までの実測ではなく、requestから再生までを計測。
+- P1: expressive renderingで同時同音の過剰な支援声部を、局所和声・声部移動コスト・楽器音域・衝突回避に基づいて再配置。主旋律、発音時刻・長さ、音数とlocked人間入力を保持する処理（後続の既存playable range処理は別）。クライマックスの拍頭の意図的ユニゾンやモチーフは維持。ベロシティは楽器役割、拍、フレーズの弧、energyを用いたレンダリングで付与する。AIモデルがvelocityを予測したものではない。
+- P2: 既存Directorが実演奏から抽出したモチーフをfuture controlとしてAnticipatoryに与え、次のフレーズの生成を条件付け。内部モチーフは人間入力扱いにせず、新規生成が空ならAI成功に数えない。調性が確かな場合にharmony planをbass/supportのsoft biasに使用。長期モチーフの回帰・変奏・色彩楽器への移管はDirectorの既存ロジック。GMの役割別panを追加（SFZ manifestのpanは維持）。新しい音源は同梱しない。音楽的効果と実機負荷は未確認。
+
+オプションは `--no-independent-expression`、`--no-preload-sf2`、`--no-role-seating`、`--no-expressive-render`、`--no-thematic-live`、`--no-responsive-requests` で個別に戻せる。`--block 256|512|1024`、`--motion lite`、`--quality balanced` は比較用。最初は従来と同じlight品質、full camera modelを維持し、複数変更を採用した統合試験のあとに必要な切り分けを行う。
+
+    python -m unittest -v test_sampling test_live_neural test_live_budget test_motion_expression test_live_music test_playing test_audio_bank
+    python live.py --preset expressive-m2 --bpm 108 --seed 1042 --trial-windows 24 --guided-trial --soundfont "$HOME/movato-sounds/generaluser.sf2" --log auditions/live-expressive-v4-perf.json --record auditions/live-expressive-v4
+    python summarize_live_perf.py auditions/live-expressive-v4-perf.json --output auditions/live-expressive-v4-summary.json
+
+24窓は診断用（target_met=falseは正常）、カメラに両肩と手が入る位置でガイドに従う。24窓とする理由は8成功以後のresponsive timingと8動作の各3窓を観測するため。確認項目はRTF/AI採用の維持、callback peak<1、overrun=0、strict/expressive/usable tracking、energyとCC11変化、request lead、raw/scheduled lead unison、velocity、motif conditioned/new generated note数。tracking/usable fractionは80%以上を当面の診断上の目安とし、正式な採否基準とはしない。問題が解消した後に100窓の統合試験（--require-target）を行う。raw perf JSONとsummary JSON、dispatch/MIDIは別名で保存。すべての実音源・カメラ評価はM2で行う必要がある。
