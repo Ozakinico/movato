@@ -30,7 +30,7 @@ from rhythm import next_slot,align_generated,accompaniment
 from guide import draw_targets,panel,performance_panel
 from startup import CountStroke,ready_pose,count_point
 from coherent import Composer
-from live_preset import parse_live_args,intent_snapshot,intent_delta,musical_metrics,trial_task
+from live_preset import parse_live_args,intent_snapshot,intent_delta,musical_metrics,trial_task,trial_instruction
 from live_music import expressive_render
 
 # Preserve and reuse ONLY the motion probe and fallback from movato, not melo.
@@ -119,6 +119,8 @@ def main():
     p.add_argument('--responsive-requests',action=argparse.BooleanOptionalAction,default=False,help='experimental: delay submission using measured inference margin')
     p.add_argument('--performance-ui',action=argparse.BooleanOptionalAction,default=False,help='performer-facing status and intent dashboard')
     p.add_argument('--manual-transport',action='store_true',help='keyboard start/end/hold; gestures still shape musical expression')
+    p.add_argument('--ui-language',choices=('ja','en'),help='HUD language; Japanese by default in guided trials')
+    p.add_argument('--ui-font',type=Path,help='optional local Japanese TrueType/OpenType font')
     p.add_argument('--guided-trial',action='store_true',help='show movement tasks during a bounded camera trial')
     p.add_argument('--trial-windows',type=int,default=0,help='auto finish after this many sustained scheduled phrases')
     p.add_argument("--soundfont",type=Path)
@@ -178,6 +180,13 @@ def main():
                 if path.exists() or path.is_symlink():raise ValueError(f'Output already exists: {path}')
     except ValueError as exc:
         p.error(str(exc))
+    a.ui_language=a.ui_language or ('ja' if a.guided_trial else 'en')
+    japanese_font=None
+    if a.ui_language=='ja' and not a.list_cameras:
+        from ui_text import resolve_japanese_font
+        try:japanese_font=resolve_japanese_font(a.ui_font)
+        except ValueError as exc:p.error(str(exc))
+        a.performance_ui=True
     if a.trial_windows<0:p.error('--trial-windows must be nonnegative')
     if not .25<=a.responsive_floor<=1:p.error('responsive floor must be .25–1')
     if (a.thematic_live or a.expressive_render) and not a.neural_live:p.error('expressive neural options require neural live')
@@ -279,7 +288,7 @@ def main():
             from models import Anticipatory
             loading=worker.submit(Anticipatory,a.device,None,a.offline,a.ai_threads,a.precision,a.bits,mlx_cache=a.mlx_cache,mlx_fused=a.mlx_fused,mlx_quant_scope=a.mlx_quant_scope)
         with LiveAudio(a.soundfont,audio_programs,a.rate,a.block,quality=a.quality,patches=patches,sfizz_lib=a.sfizz_lib,max_sfz=a.max_sfz,recorder=recorder,preload_sf2=a.preload_sf2,role_seating=a.role_seating) as audio:
-            log.append({"event":"configuration","schema":2,"preset":a.preset,"continuous_intent":a.continuous_intent,"free_generated_timing":a.free_generated_timing,"keyboard":a.keyboard,"bars":a.bars,"bpm":a.bpm,"ensemble":a.ensemble,"programs":list(a.programs),"trial_windows":a.trial_windows,"guided_trial":a.guided_trial,"performance_ui":a.performance_ui,"manual_transport":a.manual_transport,"responsive_requests":a.responsive_requests,"responsive_floor":a.responsive_floor,"independent_expression":a.independent_expression,"preload_sf2":a.preload_sf2,"role_seating":a.role_seating,"expressive_render":a.expressive_render,"thematic_live":a.thematic_live,"audio_block":a.block,"audio_rate":a.rate,"device":a.device,"precision":a.precision,"mlx_cache":a.mlx_cache,"mlx_fused":a.mlx_fused,"mlx_quant_scope":a.mlx_quant_scope,"context_mode":a.context_mode,"role_balance":a.role_balance,"role_mix":a.role_mix,"phrase_shape":a.phrase_shape,"speculative":a.speculative_duration,"bits":a.bits,"camera":a.camera,"camera_name":camera_device.name if camera_device else None,"camera_backend":camera_device.backend if camera_device else None,"motion":a.motion,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"tempo_mode":a.tempo_mode,"drums":a.drums,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
+            log.append({"event":"configuration","schema":2,"preset":a.preset,"continuous_intent":a.continuous_intent,"free_generated_timing":a.free_generated_timing,"keyboard":a.keyboard,"bars":a.bars,"bpm":a.bpm,"ensemble":a.ensemble,"programs":list(a.programs),"trial_windows":a.trial_windows,"guided_trial":a.guided_trial,"performance_ui":a.performance_ui,"ui_language":a.ui_language,"manual_transport":a.manual_transport,"responsive_requests":a.responsive_requests,"responsive_floor":a.responsive_floor,"independent_expression":a.independent_expression,"preload_sf2":a.preload_sf2,"role_seating":a.role_seating,"expressive_render":a.expressive_render,"thematic_live":a.thematic_live,"audio_block":a.block,"audio_rate":a.rate,"device":a.device,"precision":a.precision,"mlx_cache":a.mlx_cache,"mlx_fused":a.mlx_fused,"mlx_quant_scope":a.mlx_quant_scope,"context_mode":a.context_mode,"role_balance":a.role_balance,"role_mix":a.role_mix,"phrase_shape":a.phrase_shape,"speculative":a.speculative_duration,"bits":a.bits,"camera":a.camera,"camera_name":camera_device.name if camera_device else None,"camera_backend":camera_device.backend if camera_device else None,"motion":a.motion,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"tempo_mode":a.tempo_mode,"drums":a.drums,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
             session=Session(controller,planner,director,expression,ending,audio,patches,log.append)
             while True:
                 hits=[]
@@ -579,7 +588,7 @@ def main():
                         planner.current=replace(phrase,notes=tuple(x.note for x in played))
                         trial_count+=1
                         if a.guided_trial:
-                            task=trial_task(trial_count-1,a.trial_windows)
+                            task=trial_instruction(trial_task(trial_count-1,a.trial_windows),a.ui_language)
                             if task!=trial_cue:
                                 trial_cue=task
                                 log.append({'trial_task':task[0],'prompt':task[1],'time':now,'scheduled_origin':phrase.origin,'window':trial_count-1,'epoch':planner.epoch})
@@ -645,11 +654,11 @@ def main():
                     status=f"Trial {min(a.trial_windows,max(0,trial_count-1))}/{a.trial_windows} | "+(trial_cue[1] if trial_cue else model_status)
                     lines.append(status)
                 if a.performance_ui:
-                    trial=(f"{min(a.trial_windows,max(0,trial_count-1))}/{a.trial_windows}",trial_cue[1] if trial_cue else 'Free performance') if a.trial_windows and trial_count else None
+                    trial=(f"{min(a.trial_windows,max(0,trial_count-1))}/{a.trial_windows}",trial_cue[1] if trial_cue else ('自由演奏' if japanese_font else 'Free performance')) if a.trial_windows and trial_count else None
                     display=performance_panel(cv2,image,controller,planner,now,session.held,tracked=tracking_ok,
                         usable=features is not None and not blocked,arms=None if a.keyboard else sum(p is not None for p in (expression_sample.left,expression_sample.right)) if expression_sample else 0,
                         model_status=model_status,model_ready=model is not None or a.fallback_only,trial=trial,
-                        debug=a.debug_ui,details=lines,guided=a.guided_trial,manual=a.manual_transport)
+                        debug=a.debug_ui,details=lines,guided=a.guided_trial,manual=a.manual_transport,japanese_font=japanese_font)
                 else:
                     display=panel(cv2,image,controller,planner,now,session.held,a.drums,last_drum,
                         status,a.debug_ui,lines,input_role,session.rearm_block,count_stroke,guided=a.guided_trial)
