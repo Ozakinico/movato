@@ -8,7 +8,10 @@ ADAPTIVE_SHAPE_M2=dict(neural_live=True,device='mlx',precision='float16',
     context_mode='sketch',role_balance=2.,role_mix=0.,phrase_shape=2.,
     speculative_duration=False,bars=2,ensemble='chamber',
     free_generated_timing=True,continuous_intent=True,drums='off')
-PRESETS={'adaptive-shape-m2':ADAPTIVE_SHAPE_M2}
+EXPRESSIVE_M2={**ADAPTIVE_SHAPE_M2,'independent_expression':True,'preload_sf2':True,
+    'block':1024,'responsive_requests':True,'responsive_floor':.35,'expressive_render':True,
+    'thematic_live':True}
+PRESETS={'adaptive-shape-m2':ADAPTIVE_SHAPE_M2,'expressive-m2':EXPRESSIVE_M2}
 
 def parse_live_args(parser,argv=None):
     """Apply preset defaults before parsing explicit overrides."""
@@ -28,10 +31,12 @@ def intent_delta(requested,actual):
     return {**{k:round(getattr(actual,k)-getattr(requested,k),6) for k in keys},
             'bpm':actual.bpm-requested.bpm,'profile_changed':requested.profile!=actual.profile}
 
-def musical_metrics(notes,seconds):
+def musical_metrics(notes,seconds,programs=()):
     notes=tuple(n for n in notes if n.program!=128 and not n.locked)
     counts=Counter(str(n.program) for n in notes)
-    return dict(notes=len(notes),programs=dict(counts),dominant_share=max(counts.values())/len(notes) if notes else None,
+    from live_music import unison_metrics
+    return dict(**unison_metrics(notes,programs),velocity_min=min((n.velocity for n in notes),default=None),
+        velocity_max=max((n.velocity for n in notes),default=None),notes=len(notes),programs=dict(counts),dominant_share=max(counts.values())/len(notes) if notes else None,
         notes_per_second=len(notes)/seconds if seconds>0 else None,
         median_duration_seconds=statistics.median(n.duration for n in notes) if notes else None,
         short_note_fraction=sum(round(n.duration*100)<5 for n in notes)/len(notes) if notes else None,
