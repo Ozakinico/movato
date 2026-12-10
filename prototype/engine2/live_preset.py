@@ -1,0 +1,38 @@
+"""Versioned, explicit live presets. No change to legacy CLI defaults."""
+from dataclasses import asdict
+from collections import Counter
+import statistics
+
+ADAPTIVE_SHAPE_M2=dict(neural_live=True,device='mlx',precision='float16',
+    mlx_cache='block',mlx_fused=False,bits=0,mlx_quant_scope='all',
+    context_mode='sketch',role_balance=2.,role_mix=0.,phrase_shape=2.,
+    speculative_duration=False,bars=2,ensemble='chamber',
+    free_generated_timing=True,continuous_intent=True,drums='off')
+PRESETS={'adaptive-shape-m2':ADAPTIVE_SHAPE_M2}
+
+def parse_live_args(parser,argv=None):
+    """Apply preset defaults before parsing explicit overrides."""
+    import argparse
+    probe=argparse.ArgumentParser(add_help=False)
+    probe.add_argument('--preset',choices=tuple(PRESETS))
+    selected,_=probe.parse_known_args(argv)
+    if selected.preset:
+        parser.set_defaults(**PRESETS[selected.preset])
+    return parser.parse_args(argv)
+
+def intent_snapshot(intent):
+    return {**asdict(intent),'profile':intent.profile}
+
+def intent_delta(requested,actual):
+    keys=('energy','register','articulation','tension','density','flow','presence','swing')
+    return {**{k:round(getattr(actual,k)-getattr(requested,k),6) for k in keys},
+            'bpm':actual.bpm-requested.bpm,'profile_changed':requested.profile!=actual.profile}
+
+def musical_metrics(notes,seconds):
+    notes=tuple(n for n in notes if n.program!=128 and not n.locked)
+    counts=Counter(str(n.program) for n in notes)
+    return dict(notes=len(notes),programs=dict(counts),dominant_share=max(counts.values())/len(notes) if notes else None,
+        notes_per_second=len(notes)/seconds if seconds>0 else None,
+        median_duration_seconds=statistics.median(n.duration for n in notes) if notes else None,
+        short_note_fraction=sum(round(n.duration*100)<5 for n in notes)/len(notes) if notes else None,
+        mean_pitch=statistics.mean(n.pitch for n in notes) if notes else None)
