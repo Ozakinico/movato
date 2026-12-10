@@ -61,6 +61,7 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument('--device',choices=('cpu','mps','mlx'),required=True)
     p.add_argument('--precision',choices=('float32','float16'),default='float32')
+    p.add_argument('--mlx-quant-scope',choices=('all','mlp','attention','head'),default='all')
     p.add_argument('--mlx-fused',action='store_true')
     p.add_argument('--mlx-cache',choices=('concat','block'),default='concat')
     p.add_argument('--bits',type=int,choices=(0,4,8),default=0)
@@ -75,10 +76,10 @@ def main():
     reference,rt=run(ref,a.events,programs,a.prefix_events)
     revision=ref.revision
     del ref
-    candidate=Anticipatory(a.device,offline=a.offline,cpu_threads=a.threads,precision=a.precision,bits=a.bits,mlx_cache=a.mlx_cache,mlx_fused=a.mlx_fused)
+    candidate=Anticipatory(a.device,offline=a.offline,cpu_threads=a.threads,precision=a.precision,bits=a.bits,mlx_cache=a.mlx_cache,mlx_fused=a.mlx_fused,mlx_quant_scope=a.mlx_quant_scope)
     logits,ct=run(candidate,a.events,programs,a.prefix_events)
     quality=compare(reference,logits)
-    result=dict(device=a.device,precision=a.precision,bits=a.bits,mlx_cache=a.mlx_cache,mlx_fused=a.mlx_fused,revision=revision,platform=platform.platform(),
+    result=dict(device=a.device,precision=a.precision,bits=a.bits,mlx_cache=a.mlx_cache,mlx_fused=a.mlx_fused,mlx_quant_scope=a.mlx_quant_scope,revision=revision,platform=platform.platform(),
                 prefix_events=a.prefix_events,reference_attention=a.reference_attention,reference=timing(rt),candidate=timing(ct),speedup=sum(rt)/sum(ct),quality=quality,
                 limitation='fixed legal-slot logits; no subjective musical quality or live I/O measurement')
     a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(json.dumps(result,indent=2))
