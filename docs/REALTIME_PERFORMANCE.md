@@ -239,3 +239,33 @@ M2実機36/36 test pass (11.922s)。108 BPM、guided 12窓、seed1042、camera+a
     python summarize_live_perf.py auditions/live-expressive-v4-perf.json --output auditions/live-expressive-v4-summary.json
 
 24窓は診断用（target_met=falseは正常）、カメラに両肩と手が入る位置でガイドに従う。24窓とする理由は8成功以後のresponsive timingと8動作の各3窓を観測するため。確認項目はRTF/AI採用の維持、callback peak<1、overrun=0、strict/expressive/usable tracking、energyとCC11変化、request lead、raw/scheduled lead unison、velocity、motif conditioned/new generated note数。tracking/usable fractionは80%以上を当面の診断上の目安とし、正式な採否基準とはしない。問題が解消した後に100窓の統合試験（--require-target）を行う。raw perf JSONとsummary JSON、dispatch/MIDIは別名で保存。すべての実音源・カメラ評価はM2で行う必要がある。
+
+
+### P3: 演奏者向けUIとユーザー評価の基盤（2026-12-11）
+
+P0–P2 expressive-m2のM2実機結果は未取得。Linux unit-testsとCPU sustained jobは成功、Apple jobはキャンセル。統合性能合格とはみなさない。
+
+- `--performance-ui`: カメラ画像、演奏状態/BPM、実際の再生中phrase source、AI採用数（予定済み）、認識腕数とexpression active/warming up/lost、4つのIntent軸のバー、試験の指示と進捗を表示。カメラ映像保存なし。従来UIを既定のまま維持。Zで詳細表示。認識バーは音楽出力を直接測った値ではなくIntent。
+- `--manual-transport`: 身体によるstart/end/fermataを抑え、Enter/V/E/X/Q等で操作。演奏中の直接音や連続表現は残す。guided-trialでは従来通り固定テンポ・直接打音なし・終了は自動、Qで中断可。試験中のdebug intent keyとR resetを無効化。通常の演奏モードの既定は変えない。
+- guided試験では指示が切り替わるとき、次のphraseを先行生成したrequest時の指示が異なることがある。requestのobserved_trial_taskとplayback側trial_taskを別記録し、同一指示に属するAI phraseを別集計。固定された指示順・先行生成・観測遅延があるため、動作の因果効果を主張しない。古いログは同一task指標なし。
+- `--protect-output`: 既存log/dispatch/MIDIがあれば起動前に拒否。studyコマンドでは常に使用する。
+
+#### まず開発者による24窓の統合試験
+    python -m unittest -v test_sampling test_live_neural test_live_budget test_motion_expression test_live_music test_study test_playing test_audio_bank
+    python live.py --preset expressive-m2 --performance-ui --bpm 108 --seed 1042 --trial-windows 24 --guided-trial --protect-output --soundfont "$HOME/movato-sounds/generaluser.sf2" --log auditions/live-expressive-v5-perf.json --record auditions/live-expressive-v5
+    python summarize_live_perf.py auditions/live-expressive-v5-perf.json --output auditions/live-expressive-v5-summary.json
+
+この段階では24窓のためtarget_met=falseが正常。旧性能目標を維持。M2統合試験後、100窓で正式判定。
+
+#### ユーザー評価の計画（試験実施前のドラフト）
+開発者による試験・100窓統合合格・校内の研究倫理/同意手続確認を先に実施する。参加は任意、中断自由。参加者の顔・音声・氏名を保存しない。研究者が付与したP01等のIDのみ使用。ローカルに保存し、Gitへ参加者データをコミットしない。自由記述にも個人情報を書かない。保存期間・削除手順は研究室と決め、説明同意に含める。
+
+比較はA=adaptive-shape-m2、B=expressive-m2（複合介入）。同じUI、BPM、seed、曲長、カメラ、音源、練習・休憩時間、指示で比較。参加者をP01/P02...の順で割り振りAB/BAを交互にする（無作為化ではない）。実験前に短い自由練習を両条件共通で設ける。参加者へ改善の仮説や優劣を伝えない。完全な盲検ではない。試験終了直後に7段階で、主体感、応答感、予測可能性、音楽性、連続性、楽しさ、操作しやすさを回答。質問は独自の診断項目であり、検証済み心理尺度ではない。研究目的、必要人数、分析計画は研究室で確定する。
+
+    python study.py init P01 --soundfont "$HOME/movato-sounds/generaluser.sf2"
+
+表示されたA/Bの演奏・集計コマンドを順に実行し、auditions/study/P01/ratings.jsonの各conditionのratingsとcompletedを入力する。1=strongly disagree、7=strongly agree。評価対象の演奏が完了したときだけcompleted=true。中断者を削除せず未完了理由を記録する。
+
+    python study.py analyze --output auditions/study/paired-summary.json
+
+実際のseed/preset/BPM/窓数/終了状態等が一致する完全ペアのみ、項目ごとのB−A中央値・B高/A高/同点数を記述集計。未完了や条件不一致を別表示する。対象人数の少ない試験から有意差・因果・一般化を主張しない。評価データ収集は未実施。M2上のUI表示・操作感も未確認。
