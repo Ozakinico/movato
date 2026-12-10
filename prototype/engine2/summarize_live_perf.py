@@ -77,6 +77,16 @@ def summarize(rows):
     programs=Counter()
     for m in music:programs.update(m['programs'])
     total=sum(programs.values())
+    strict=[bool(x['strict_tracked']) for x in interactions if 'strict_tracked' in x]
+    arms=Counter(str(x['visible_arms']) for x in interactions if 'visible_arms' in x)
+    raw_music=[x['raw_music'] for x in ai_rows if x.get('raw_music',{}).get('notes',0)>0]
+    def voice_ratio(ms):
+        valid=[m for m in ms if m.get('lead_notes',0)>0]
+        n=sum(m['lead_notes'] for m in valid)
+        return sum(m['doubled_lead_notes'] for m in valid)/n if n else None
+    worst=next((x.get('callback_worst') for x in reversed(rows) if x.get('callback_worst')),None)
+    callback_counts=[x['callback_count'] for x in rows if 'callback_count' in x]
+    callback_overruns=[x['callback_overruns'] for x in rows if 'callback_overruns' in x]
     delays=[1000*x['delay'] for x in direct if 'delay' in x]
     margins=[r.get('deadline_margin_seconds') for _,r,_ in matched if r.get('deadline_margin_seconds') is not None]
     lead=[x['origin']-q['time'] for x,_,q in matched if 'origin' in x and 'time' in q]
@@ -104,14 +114,29 @@ def summarize(rows):
         audio_flags=last.get('audio_flags') if last else None,
         late_events=last.get('late_events') if last else None,
         callback_peak=max((x.get('callback_peak',0.) for x in rows),default=0.),
+        callback_count=max(callback_counts) if callback_counts else None,
+        callback_overruns=max(callback_overruns) if callback_overruns else None,
+        callback_worst=worst,
+        callback_worst_relative_to_first_phrase_seconds=worst['time']-startup[0]['origin'] if worst and startup and 'origin' in startup[0] else None,
         camera_enabled=any(x.get('camera') is not None and not x.get('keyboard',False) for x in rows if 'camera' in x),
         frame_samples=len(samples),median_fps=median([x['performance_sample']['fps'] for x in samples if x['performance_sample']['fps'] is not None]),
         max_frame_p95_ms=max((x['performance_sample']['frame_p95_ms'] for x in samples),default=None),
         tracking_samples=len(track),tracking_fraction=sum(track)/len(track) if track else None,
+        strict_tracking_fraction=sum(strict)/len(strict) if strict else None,
+        visible_arm_samples=dict(arms),
         motion_feature_samples=sum(x.get('features') is not None for x in interactions),
+        usable_expression_fraction=sum(x.get('features') is not None and not x.get('expression_blocked',False) for x in interactions)/len(interactions) if interactions else None,
         intent_ranges=ranges,guided_tasks=tasks,median_absolute_intent_delta=drift,request_to_phrase_median_seconds=median(lead),
+        request_to_phrase_p95_seconds=p95(lead),
+        thematic_ai_phrases=sum(r.get('theme_conditioned_notes',0)>0 for _,r,_ in matched),
+        conditioned_motif_notes=sum(r.get('theme_conditioned_notes',0) for _,r,_ in matched),
+        new_generated_notes=sum(r.get('new_generated_notes',0) for _,r,_ in matched) if any('new_generated_notes' in r for _,r,_ in matched) else None,
+        revoiced_notes=sum(x.get('render_edits',{}).get('revoiced',0) for x in ai_rows),
+        raw_lead_unison_fraction=voice_ratio(raw_music),
         profile_crossings=sum(bool((x.get('intent_delta') or {}).get('profile_changed')) for x in ai_rows),
-        scheduled_ai_music=dict(notes=total,programs=dict(programs),
+        scheduled_ai_music=dict(notes=total,programs=dict(programs),lead_unison_fraction=voice_ratio(music),
+            velocity_min=min((m['velocity_min'] for m in music if m.get('velocity_min') is not None),default=None),
+            velocity_max=max((m['velocity_max'] for m in music if m.get('velocity_max') is not None),default=None),
             dominant_share=max(programs.values(),default=0)/total if total else None,
             single_program_fraction=sum(len(m['programs'])==1 for m in music)/len(music) if music else None,
             short_note_fraction=sum(m['short_note_fraction']*m['notes'] for m in music)/total if total else None),
