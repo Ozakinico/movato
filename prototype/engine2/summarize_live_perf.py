@@ -119,6 +119,8 @@ def summarize(rows):
         callback_worst=worst,
         callback_worst_relative_to_first_phrase_seconds=worst['time']-startup[0]['origin'] if worst and startup and 'origin' in startup[0] else None,
         camera_enabled=any(x.get('camera') is not None and not x.get('keyboard',False) for x in rows if 'camera' in x),
+        pose_median_ms=median([x['pose_ms'] for x in samples if 'pose_ms' in x]),
+        hand_median_ms=median([x['hand_ms'] for x in samples if 'hand_ms' in x]),
         frame_samples=len(samples),median_fps=median([x['performance_sample']['fps'] for x in samples if x['performance_sample']['fps'] is not None]),
         max_frame_p95_ms=max((x['performance_sample']['frame_p95_ms'] for x in samples),default=None),
         tracking_samples=len(track),tracking_fraction=sum(track)/len(track) if track else None,
