@@ -18,7 +18,7 @@ def profile_spec(profile):
 
 
 class SamplingGuidance:
-    def __init__(self, profile, bpm, allowed_programs=None, pitch_mask=None, *, register=None, articulation=None, tension=None, origin=0., tonal=None, density=None, flow=None, harmony=(), harmony_programs=(), program_priors=None, role_balance=0., role_targets=None):
+    def __init__(self, profile, bpm, allowed_programs=None, pitch_mask=None, *, register=None, articulation=None, tension=None, origin=0., tonal=None, density=None, flow=None, harmony=(), harmony_programs=(), program_priors=None, role_balance=0., role_targets=None, role_mix=0., phrase_shape=0.):
         if not math.isfinite(bpm) or bpm<=0:
             raise ValueError("invalid guide tempo")
         self.spec=profile_spec(profile)
@@ -38,6 +38,12 @@ class SamplingGuidance:
         self.program_priors=dict(program_priors or {})
         if not math.isfinite(role_balance) or not 0<=role_balance<=4:
             raise ValueError("invalid role balance")
+        if not math.isfinite(role_mix) or not 0<=role_mix<=1:
+            raise ValueError("invalid role mixture")
+        if not math.isfinite(phrase_shape) or not 0<=phrase_shape<=4:
+            raise ValueError("invalid phrase shaping")
+        self.role_mix=role_mix
+        self.phrase_shape=phrase_shape
         self.role_balance=role_balance
         self.role_targets=dict(role_targets or {})
         if any(type(p) is not int or not 0<=p<128 or not math.isfinite(v) or v<=0 for p,v in self.role_targets.items()):
@@ -72,6 +78,76 @@ class SamplingGuidance:
         counts=Counter((n-NOTE_OFFSET)//MAX_PITCH for t,n in zip(history[::3],history[2::3])
             if t>=origin and NOTE_OFFSET<=n<REST)
         return balance_bias(counts,self.role_targets,self.role_balance)
+
+    def _role_mixture(self,logits,programs,history):
+        """Redistribute pitched probability mass, retaining conditional pitch
+        probabilities and all existing hard masks. REST/drums remain untouched.
+        Apply only when recent material is dominated by one voice."""
+        import torch
+        from collections import Counter
+        from anticipation.vocab import NOTE_OFFSET,REST
+        from anticipation.config import MAX_PITCH
+        if not self.role_mix or len(programs)<2:return
+        recent=[(n-NOTE_OFFSET)//MAX_PITCH for n in history[2::3]
+                if NOTE_OFFSET<=n<REST and (n-NOTE_OFFSET)//MAX_PITCH in self.role_targets][-32:]
+        if len(recent)<6:return
+        counts=Counter(recent)
+        dominance=max(counts.values())/len(recent)
+        # Full solo phrases are still possible; no instrument quota.
+        mix=self.role_mix*min(1.,max(0.,(dominance-.55)/.45))
+        if mix<=0:return
+        positions=[j for j,p in enumerate(programs) if p in self.role_targets]
+        if len(positions)<2:return
+        blocks=logits[:len(programs)*MAX_PITCH].view(len(programs),MAX_PITCH)
+        selected=blocks[positions]
+        mass=torch.logsumexp(selected,dim=1)
+        valid=torch.isfinite(mass)
+        if int(valid.sum())<2:return
+        total=torch.logsumexp(mass,dim=0)
+        weights=mass.new_tensor([self.role_targets[programs[j]]/(1+counts.get(programs[j],0))**.5 for j in positions])
+        weights=weights*valid
+        weights=weights/weights.sum()
+        current=(mass-total).exp()
+        new=(1-mix)*current+mix*weights
+        shift=torch.where(valid,new.log()+total-mass,torch.zeros_like(mass))
+        blocks[positions]=selected+shift[:,None]
+
+    def _shape(self,logits,slot,offset,prefix,history):
+        """Soft beat-relative articulation and onset spacing. Never trim output."""
+        import torch
+        from anticipation.config import TIME_RESOLUTION
+        from anticipation.vocab import TIME_OFFSET,DUR_OFFSET,NOTE_OFFSET,REST
+        if not self.phrase_shape or not self.spec:return
+        beat=TIME_RESOLUTION*60/self.bpm
+        articulation=.5 if self.articulation is None else self.articulation
+        flow=.5 if self.flow is None else self.flow
+        density=.5 if self.density is None else self.density
+        recent=[(t-TIME_OFFSET,d-DUR_OFFSET) for t,d,n in zip(history[::3],history[1::3],history[2::3])
+                if NOTE_OFFSET<=n<NOTE_OFFSET+128*128][-24:]
+        if slot==1:
+            # Penalize excessively clipped notes more when legato is intended
+            # and when short notes have become a repetitive pattern.
+            threshold=beat*(.20-.12*articulation)*(.85+.3*flow)
+            short=sum(d<threshold for _,d in recent)/len(recent) if recent else 0.
+            strength=self.phrase_shape*(.4+.6*flow)*(1.0+short)
+            key=('shape-duration',str(logits.device),logits.dtype)
+            if key not in self.cache:
+                ticks=torch.arange(len(logits),device=logits.device,dtype=logits.dtype)
+                self.cache[key]=torch.clamp(1-ticks/max(1.,threshold),min=0.)**2
+            logits-=strength*self.cache[key]
+        elif slot==0 and len(recent)>=6:
+            # Distinct attacks rather than chord size; keep same-onset chords
+            # under the original polyphony constraint.
+            last=recent[-1][0]
+            attacks=len({t for t,_ in recent if last-beat<=t<=last})
+            desired=2+6*density
+            pressure=min(1.,max(0.,(attacks-desired)/max(1.,desired)))
+            rel=last-offset
+            width=max(1,round(beat*.25))
+            lo=max(0,rel+1);hi=min(len(logits),rel+width+1)
+            if pressure and hi>lo:
+                gap=torch.arange(lo,hi,device=logits.device,dtype=logits.dtype)-rel
+                logits[lo:hi]-=self.phrase_shape*pressure*(1-gap/(width+1))
 
     def __call__(self, logits, slot, offset, prefix, history=()):
         import torch
@@ -176,6 +252,15 @@ class SamplingGuidance:
                 pitched=sum(n<NOTE_OFFSET+128*MAX_PITCH for n in active)
                 if pitched>=self.spec["polyphony"]:
                     logits[NOTE_OFFSET:NOTE_OFFSET+128*MAX_PITCH]=-math.inf
+        if slot==0 and self.spec:self._shape(logits[TIME_OFFSET:TIME_OFFSET+MAX_TIME],0,offset,prefix,history)
+        if slot==1 and self.spec:self._shape(logits[DUR_OFFSET:DUR_OFFSET+MAX_DUR],1,offset,prefix,history)
+        if slot==2 and self.spec and prefix and self.role_mix:
+            programs=tuple(sorted(self.role_targets if self.programs is None else self.programs))
+            if programs:
+                selected=torch.cat([logits[NOTE_OFFSET+p*MAX_PITCH:NOTE_OFFSET+(p+1)*MAX_PITCH] for p in programs])
+                self._role_mixture(selected,programs,history)
+                for j,p in enumerate(programs):
+                    logits[NOTE_OFFSET+p*MAX_PITCH:NOTE_OFFSET+(p+1)*MAX_PITCH]=selected[j*MAX_PITCH:(j+1)*MAX_PITCH]
         return logits
 
     def compact(self, logits, slot, offset, prefix, history, programs):
@@ -253,4 +338,6 @@ class SamplingGuidance:
                 if len(pitched)>=self.spec["polyphony"]:
                     for j,p in enumerate(programs):
                         if p!=128:logits[j*MAX_PITCH:(j+1)*MAX_PITCH]=-math.inf
+        if slot in (0,1) and self.spec:self._shape(logits,slot,offset,prefix,history)
+        if slot==2 and self.spec and prefix:self._role_mixture(logits,programs,history)
         return logits
