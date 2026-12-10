@@ -36,3 +36,21 @@ def musical_metrics(notes,seconds):
         median_duration_seconds=statistics.median(n.duration for n in notes) if notes else None,
         short_note_fraction=sum(round(n.duration*100)<5 for n in notes)/len(notes) if notes else None,
         mean_pitch=statistics.mean(n.pitch for n in notes) if notes else None)
+
+# Prompts are experimental tasks, not automatic changes to Intent.
+TRIAL_TASKS=(
+    ('neutral','Natural movement'),
+    ('compact','Small, smooth gestures'),
+    ('broad','Wide, smooth gestures'),
+    ('low','Hands lower; similar speed'),
+    ('high','Hands higher; similar speed'),
+    ('sharp','Clear, sharp gestures'),
+    ('smooth','Continuous, smooth gestures'),
+    ('free','Free musical expression'),
+)
+
+def trial_task(window,total):
+    if total<=0:return None
+    if window<=0:return 'startup','Prepare to perform'
+    index=min(len(TRIAL_TASKS)-1,(window-1)*len(TRIAL_TASKS)//total)
+    return TRIAL_TASKS[index]
