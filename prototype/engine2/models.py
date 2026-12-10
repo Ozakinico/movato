@@ -52,7 +52,7 @@ class Anticipatory:
         else:
             self.model=base.to(device=device,dtype=getattr(torch,precision))
 
-    def generate(self, seconds, seed, locked=(), top_p=.92, max_events=384, profile='raw', bpm=108, programs=None, pitch_mask=None, use_cache=True, history=(), history_seconds=0., register=None, articulation=None, tension=None, tonal=None, density=None, flow=None, harmony=(), harmony_programs=(), program_priors=None, fast=True, deadline=None, cancelled=None, role_balance=0., role_targets=None, role_mix=0., phrase_shape=0.):
+    def generate(self, seconds, seed, locked=(), top_p=.92, max_events=384, profile='raw', bpm=108, programs=None, pitch_mask=None, use_cache=True, history=(), history_seconds=0., register=None, articulation=None, tension=None, tonal=None, density=None, flow=None, harmony=(), harmony_programs=(), program_priors=None, fast=True, deadline=None, cancelled=None, role_balance=0., role_targets=None, role_mix=0., phrase_shape=0., speculative=False):
         from anticipation.config import TIME_RESOLUTION, MAX_TIME, MAX_DUR
         from anticipation.vocab import TIME_OFFSET,DUR_OFFSET,NOTE_OFFSET,CONTROL_OFFSET,REST
         from anticipation.sample import generate
@@ -87,7 +87,7 @@ class Anticipatory:
         started=time.perf_counter()
         stats={}
         with self.torch.inference_mode():
-            tokens=generate(self.model,origin,origin+seconds,inputs=history_tokens,controls=control,top_p=top_p,max_events=max_events,guidance=guidance,use_cache=use_cache,fast=fast,stats=stats,deadline=deadline,cancelled=cancelled)
+            tokens=generate(self.model,origin,origin+seconds,inputs=history_tokens,controls=control,top_p=top_p,max_events=max_events,guidance=guidance,use_cache=use_cache,fast=fast,stats=stats,deadline=deadline,cancelled=cancelled,speculative=speculative)
         self.last_stats={**stats,'seconds':time.perf_counter()-started,'requested_seconds':seconds}
         output=[]
         for t,d,n in zip(tokens[::3],tokens[1::3],tokens[2::3]):
