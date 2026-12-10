@@ -168,6 +168,7 @@ def main():
     if a.trial_windows<0:p.error('--trial-windows must be nonnegative')
     if a.responsive_requests and not a.neural_live:p.error('--responsive-requests requires neural live')
     if a.guided_trial and (a.keyboard or a.trial_windows<8):p.error('--guided-trial requires a camera and at least 8 trial windows')
+    if a.guided_trial and a.tempo_mode!='fixed':p.error('--guided-trial requires fixed tempo')
     if a.speculative_duration and (a.device!='mlx' or a.mlx_cache!='block'):p.error('speculation requires MLX block cache')
     if not 0<=a.role_mix<=1 or not 0<=a.phrase_shape<=4:p.error('invalid adaptive guide')
     if not 0<=a.role_balance<=4:p.error('--role-balance must be 0–4')
@@ -261,7 +262,7 @@ def main():
             from models import Anticipatory
             loading=worker.submit(Anticipatory,a.device,None,a.offline,a.ai_threads,a.precision,a.bits,mlx_cache=a.mlx_cache,mlx_fused=a.mlx_fused,mlx_quant_scope=a.mlx_quant_scope)
         with LiveAudio(a.soundfont,audio_programs,a.rate,a.block,quality=a.quality,patches=patches,sfizz_lib=a.sfizz_lib,max_sfz=a.max_sfz,recorder=recorder) as audio:
-            log.append({"event":"configuration","schema":2,"preset":a.preset,"continuous_intent":a.continuous_intent,"free_generated_timing":a.free_generated_timing,"keyboard":a.keyboard,"bars":a.bars,"ensemble":a.ensemble,"programs":list(a.programs),"trial_windows":a.trial_windows,"guided_trial":a.guided_trial,"responsive_requests":a.responsive_requests,"device":a.device,"precision":a.precision,"mlx_cache":a.mlx_cache,"mlx_fused":a.mlx_fused,"mlx_quant_scope":a.mlx_quant_scope,"context_mode":a.context_mode,"role_balance":a.role_balance,"role_mix":a.role_mix,"phrase_shape":a.phrase_shape,"speculative":a.speculative_duration,"bits":a.bits,"camera":a.camera,"camera_name":camera_device.name if camera_device else None,"camera_backend":camera_device.backend if camera_device else None,"motion":a.motion,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"tempo_mode":a.tempo_mode,"drums":a.drums,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
+            log.append({"event":"configuration","schema":2,"preset":a.preset,"continuous_intent":a.continuous_intent,"free_generated_timing":a.free_generated_timing,"keyboard":a.keyboard,"bars":a.bars,"bpm":a.bpm,"ensemble":a.ensemble,"programs":list(a.programs),"trial_windows":a.trial_windows,"guided_trial":a.guided_trial,"responsive_requests":a.responsive_requests,"device":a.device,"precision":a.precision,"mlx_cache":a.mlx_cache,"mlx_fused":a.mlx_fused,"mlx_quant_scope":a.mlx_quant_scope,"context_mode":a.context_mode,"role_balance":a.role_balance,"role_mix":a.role_mix,"phrase_shape":a.phrase_shape,"speculative":a.speculative_duration,"bits":a.bits,"camera":a.camera,"camera_name":camera_device.name if camera_device else None,"camera_backend":camera_device.backend if camera_device else None,"motion":a.motion,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"tempo_mode":a.tempo_mode,"drums":a.drums,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
             session=Session(controller,planner,director,expression,ending,audio,patches,log.append)
             while True:
                 hits=[]
@@ -326,6 +327,8 @@ def main():
                             point,source=count_point(lm,image.shape[1]/image.shape[0],motion_sample,hands)
                             if count_stroke.update(now,point,source):
                                 hits.append(('right',.8))
+                        if a.guided_trial:
+                            hits=[]
                         if hits:
                             hold_until=now+.23
                         if any(hand=='left' or not (controller.mode=='conduct' or (controller.mode=='auto' and controller.tempo_dynamic and controller.conducting)) for hand,_ in hits):
@@ -333,12 +336,12 @@ def main():
                         if both_wrists and now>=hold_until:
                             spread=clamp((abs(lm[15].x-lm[16].x)/scale-.8)/2.5)
                             height=clamp(.5+(sy-(lm[15].y+lm[16].y)/2)/scale*.45)
-                        if controller.state in ("PERFORMING","ENDING"):
-                            both=both_wrists and len(hands)==2
+                        both=both_wrists and len(hands)==2
+                        if not a.guided_trial and controller.state in ("PERFORMING","ENDING"):
                             gesture=ending.update(now,both,abs(lm[15].x-lm[16].x)/scale,
                                 hands["left"].openness if both else 0.,hands["right"].openness if both else 0.,
                                 level=all(abs(lm[i].y-sy)<1.1*scale for i in (15,16)))
-                        if a.gesture_fermata and controller.state=='PERFORMING' and both and not gesture:
+                        if not a.guided_trial and a.gesture_fermata and controller.state=='PERFORMING' and both and not gesture:
                             hold_action=fermata.update(now,hands['left'].pinch,hands['right'].openness,
                                 level=abs(motion_sample.left[1])<.8)
                             if fermata.active or fermata.since is not None:
@@ -358,7 +361,7 @@ def main():
                         fermata.update(now,None,None)
                         motion_reader.reset()
                         follower.reset()
-                    if not tracked and controller.state in ("PERFORMING","ENDING"):
+                    if not a.guided_trial and not tracked and controller.state in ("PERFORMING","ENDING"):
                         gesture=ending.update(now,False,0.,0.,0.)
                     if calibration.active:
                         result=calibration.update(now,motion_sample)
@@ -377,7 +380,7 @@ def main():
                     elif session.rearm_block and tracked and motion_sample.left is not None and motion_sample.right is not None and not ready:
                         session.rearm_block=False
                     if controller.state not in ("ENDING","RELEASING"):
-                        controller.update(now,tracked,ready and not session.rearm_block,
+                        controller.update(now,tracked,ready and not session.rearm_block and not a.guided_trial,
                             spread if a.basic_expression else None,height if a.basic_expression else None,gate)
                         if not a.basic_expression and controller.state=='PERFORMING':
                             # Keep observing smooth trajectories through regular conducting.
@@ -608,14 +611,14 @@ def main():
                     "Raise hands; 4 right taps | C roles | R reset | Q quit"]
                 input_role=('melody' if controller.mode=='melody' or (controller.mode=='auto' and auto_melody) else
                     'conduct' if controller.mode=='conduct' or (controller.mode=='auto' and controller.tempo_dynamic and controller.conducting) else 'drums')
-                if not a.keyboard:
+                if not a.keyboard and not a.guided_trial:
                     draw_targets(cv2,image,lm,controller.state,tuple(h for h,t in hit_flash.items() if now-t<.18),input_role,a.drums,count_stroke)
                 status=f"{'TRACKED' if tracking_ok else 'CHECK CAMERA / HANDS'} | {model_status} | AI phrases {planner.model_phrases}"
                 if a.trial_windows and trial_count:
                     status=f"Trial {min(a.trial_windows,max(0,trial_count-1))}/{a.trial_windows} | "+(trial_cue[1] if trial_cue else model_status)
                     lines.append(status)
                 display=panel(cv2,image,controller,planner,now,session.held,a.drums,last_drum,
-                    status,a.debug_ui,lines,input_role,session.rearm_block,count_stroke)
+                    status,a.debug_ui,lines,input_role,session.rearm_block,count_stroke,guided=a.guided_trial)
                 cv2.imshow("movato / integrated live",display)
                 if camera_device: title(cv2,"movato / integrated live","movato / "+camera_device.label)
                 key=cv2.waitKey(1)&255
@@ -624,25 +627,25 @@ def main():
                     log.append({"event":"session_end","trial_finished":completed_trial,"time":now,"audio_flags":audio.flags,"callback_peak":audio.callback_peak,"audio_peak":audio.synth.peak,"clipped_blocks":audio.synth.clipped_blocks,"articulation_switches":audio.synth.switches,"deferred_switches":audio.synth.deferred_switches,"late_events":audio.scheduler.late})
                     break
                 if key==ord("z"): a.debug_ui=not a.debug_ui
-                if key==ord("t") and controller.state=="STANDBY":
+                if not a.guided_trial and key==ord("t") and controller.state=="STANDBY":
                     controller.tempo_dynamic=not controller.tempo_dynamic
                     log.append({'tempo_mode':'follow' if controller.tempo_dynamic else 'fixed','time':now})
                     controller.tempo_assist.reset()
                     conductor.reset()
-                if key==ord("y") and controller.state=="STANDBY":
+                if not a.guided_trial and key==ord("y") and controller.state=="STANDBY":
                     a.drums={"auto":"manual","manual":"off","off":"auto"}[a.drums]
                     log.append({"drums":a.drums,"time":now})
                 if key==ord("k") and not a.keyboard and controller.state=="STANDBY":
                     calibration.begin(time.monotonic())
                     controller.reset()
                     session.rearm_block=True
-                if key==ord("v"):
+                if not a.guided_trial and key==ord("v"):
                     if session.held: session.unhold(time.monotonic())
                     else: session.hold(time.monotonic())
-                if key==ord("e"):
+                if not a.guided_trial and key==ord("e"):
                     if controller.state=="ENDING": session.cancel(time.monotonic())
                     else: session.prepare(time.monotonic())
-                if key==ord("x"):
+                if not a.guided_trial and key==ord("x"):
                     session.cutoff(time.monotonic())
                 if key==ord("r"):
                     trial_count=0
@@ -661,21 +664,21 @@ def main():
                     pinch_gate.reset()
                     motion_reader.reset()
                     follower.reset()
-                if key==ord("c"):
+                if not a.guided_trial and key==ord("c"):
                     controller.set_mode({"auto":"conduct","conduct":"drums","drums":"auto","melody":"auto"}[controller.mode])
-                if key==ord("m") and a.direct_program is not None:
+                if not a.guided_trial and key==ord("m") and a.direct_program is not None:
                     controller.set_mode("auto" if controller.mode=="melody" else "melody")
                 if a.keyboard and key in (ord("["),ord("]")):
                     melody_position=clamp(melody_position+(1 if key==ord("]") else -1)/max(1,melody_range[1]-melody_range[0]))
-                if key==ord('a') and controller.state=='STANDBY' and not calibration.active:
+                if not a.guided_trial and key==ord('a') and controller.state=='STANDBY' and not calibration.active:
                     session.rearm_block=False
                     controller.arm(time.monotonic())
                 if key in (10,13) and not calibration.active:
                     now=time.monotonic()
-                    if (not a.preset or model is not None) and controller.start_preset(now):
+                    if (not (a.preset or a.guided_trial) or model is not None) and controller.start_preset(now):
                         session.rearm_block=False
                         log.append({'start':'preset','bpm':controller.intent.bpm,'time':now})
-                if key==32 and not calibration.active and (a.keyboard or controller.state in ('STANDBY','ARMED','COUNT_IN')):
+                if not a.guided_trial and key==32 and not calibration.active and (a.keyboard or controller.state in ('STANDBY','ARMED','COUNT_IN')):
                     now=time.monotonic()
                     if controller.state=='STANDBY':
                         session.rearm_block=False
@@ -702,7 +705,7 @@ def main():
                     controller.intent=replace(v,density=clamp(v.density+(.1 if key==ord('d') else -.1)))
                 if key in (ord('b'),ord('n')):
                     controller.intent=replace(v,flow=clamp(v.flow+(.1 if key==ord('b') else -.1)))
-                if key in (ord("+"),ord("="),ord("-")) and (controller.state=="STANDBY" or controller.tempo_dynamic):
+                if not a.guided_trial and key in (ord("+"),ord("="),ord("-")) and (controller.state=="STANDBY" or controller.tempo_dynamic):
                     controller.intent=replace(v,bpm=round(clamp(v.bpm+(4 if key!=ord("-") else -4),43.,210.)))
                     controller.tempo_assist.reset()
                     conductor.reset()
