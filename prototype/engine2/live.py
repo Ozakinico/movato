@@ -152,6 +152,9 @@ def main():
     if a.neural_live and (a.legacy_composer or a.fallback_only):p.error('--neural-live requires the model and is exclusive with legacy composer')
     a.bars=a.bars or (2 if a.neural_live else 1)
     from live_neural import generate_live,bridge
+    from live_budget import LiveBudget
+    budget=LiveBudget()
+    telemetry_at=0.
     import secrets
     run_seed=a.seed if a.seed is not None else secrets.randbits(32)
     if not 0<=a.tempo_assist<=1: p.error('tempo assist must be 0–1')
@@ -353,6 +356,12 @@ def main():
                             controller.intent=follower.update(now,controller.intent,None if blocked else features)
                     image=cv2.flip(image,1)
                 now=time.monotonic()
+                budget.observe(now)
+                if now>=telemetry_at:
+                    log.append({'performance_sample':budget.telemetry(),'time':now,
+                        'state':controller.state,'audio_flags':audio.flags,'late_events':audio.scheduler.late,
+                        'callback_load':audio.callback_load,'callback_peak':audio.callback_peak})
+                    telemetry_at=now+1.
                 if hold_action=='hold' and not gesture:
                     if not session.hold(now,'gesture'): fermata.reset()
                 elif hold_action=='resume' and session.hold_owner=='gesture':
@@ -443,7 +452,7 @@ def main():
                         composer=Composer(performance_seed,a.programs,controller.intent.bpm)
                         log.append({'composer':'neural-live' if a.neural_live else 'legacy' if a.legacy_composer else 'coherent','seed':performance_seed,'bpm':controller.intent.bpm,'tonal':composer.tonal()})
                     planner.advance(now,director)
-                    lookahead=min(.32,max(.24,audio.schedule_lead()+.12))
+                    lookahead=budget.lookahead(audio.schedule_lead()) if a.neural_live else min(.32,max(.24,audio.schedule_lead()+.12))
                     if planner.due(now,lookahead):
                         if a.neural_live:
                             prior=planner.current
@@ -489,7 +498,7 @@ def main():
                         # Future context uses the actual scheduled notes after range fitting.
                         planner.current=replace(phrase,notes=tuple(x.note for x in played))
                         log.append({"phrase":phrase.source,"origin":phrase.origin,"time":now,
-                            "seconds":phrase.seconds,"intent":vars(phrase.intent),"notes":len(played),
+                            "seconds":phrase.seconds,"epoch":planner.epoch,"lookahead":lookahead,"intent":vars(phrase.intent),"notes":len(played),
                             "articulations":dict(Counter(x.style for x in played)), "form":director.state,"tonal":director.tonal(),"theme_return":bool(theme or (phrase.request and phrase.request.theme))})
                     if model is not None and future is None and time.monotonic()>=retry_at:
                         # Do not launch work for a boundary already too close.
@@ -502,7 +511,7 @@ def main():
                             pending_req=req
                             if a.neural_live:
                                 epoch=req.epoch
-                                future=worker.submit(generate_live,model,req,(performance_seed+req.sequence)%2**32,tuple(a.programs),req.target-lookahead,lambda epoch=epoch:planner.epoch!=epoch)
+                                future=worker.submit(generate_live,model,req,(performance_seed+req.sequence)%2**32,tuple(a.programs),req.target-lookahead,lambda epoch=epoch,target=req.target:planner.epoch!=epoch or planner.boundary is None or abs(planner.boundary-target)>.12)
                             else:future=worker.submit(generate if a.legacy_composer else generate_ideas,model,req,(performance_seed+req.sequence)%2**32,tuple(a.programs))
                             model_status="generating"
                     controller.tick(time.monotonic())
