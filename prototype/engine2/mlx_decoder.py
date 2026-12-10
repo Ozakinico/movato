@@ -8,7 +8,7 @@ from collections import OrderedDict
 
 class MLXDecoder:
     device="cpu"
-    def __init__(self, model, precision="float32", bits=0, cache_mode="concat", fused=False):
+    def __init__(self, model, precision="float32", bits=0, cache_mode="concat", fused=False, quant_scope="all"):
         import mlx.core as mx
         import mlx.nn as nn
         import numpy as np
@@ -22,6 +22,8 @@ class MLXDecoder:
             raise ValueError("MLX precision or quantization unsupported")
         self.dtype=getattr(mx,precision)
         self.bits=bits
+        if quant_scope not in ('all','mlp','attention','head'):raise ValueError('invalid quantization scope')
+        self.quant_scope=quant_scope
         self.fused=fused
         if cache_mode not in ('concat','block'):raise ValueError('invalid MLX cache mode')
         self.cache_mode=cache_mode
@@ -31,10 +33,10 @@ class MLXDecoder:
         self.dim=self.width//self.heads
         self.eps=c.layer_norm_epsilon
         def arr(t):return mx.array(t.detach().cpu().float().numpy()).astype(self.dtype)
-        def linear(m):
+        def linear(m,scope):
             # HF Conv1D stores [in,out]; MLX stores [out,in].
             w=mx.contiguous(arr(m.weight).T)
-            return self._pack(w),arr(m.bias)
+            return self._pack(w) if self.quant_scope in ('all',scope) else w,arr(m.bias)
         def norm(m):return arr(m.weight),arr(m.bias)
         t=model.transformer
         self.wte,self.wpe=arr(t.wte.weight),arr(t.wpe.weight)
@@ -44,8 +46,8 @@ class MLXDecoder:
             self.head=self.wte
         if model.lm_head.bias is not None:
             raise ValueError("Unexpected GPT-2 head bias")
-        self.blocks=[(norm(b.ln_1),linear(b.attn.c_attn),linear(b.attn.c_proj),
-                      norm(b.ln_2),linear(b.mlp.c_fc),linear(b.mlp.c_proj)) for b in t.h]
+        self.blocks=[(norm(b.ln_1),linear(b.attn.c_attn,'attention'),linear(b.attn.c_proj,'attention'),
+                      norm(b.ln_2),linear(b.mlp.c_fc,'mlp'),linear(b.mlp.c_proj,'mlp')) for b in t.h]
         self.final=norm(t.ln_f)
         self.head_cache=OrderedDict()
         mx.eval(self.wte,self.wpe,self.head,self.blocks,self.final)
@@ -75,7 +77,8 @@ class MLXDecoder:
         key=tuple(rows) if rows is not None else None
         if key not in self.head_cache:
             w=self.head if key is None else self.head[self.mx.array(key)]
-            self.head_cache[key]=self._pack(self.mx.contiguous(w))
+            w=self.mx.contiguous(w)
+            self.head_cache[key]=self._pack(w) if self.quant_scope in ('all','head') else w
             self.mx.eval(self.head_cache[key])
             if len(self.head_cache)>8:self.head_cache.popitem(last=False)
         self.head_cache.move_to_end(key)
