@@ -8,7 +8,7 @@ import time
 
 
 class Scheduler:
-    def __init__(self,rate,programs,recorder=None):
+    def __init__(self,rate,programs,recorder=None,*,touch_programs=()):
         self.rate=rate
         self.recorder=recorder
         self.programs=tuple(dict.fromkeys(programs))
@@ -29,6 +29,8 @@ class Scheduler:
         self.user_ids=set()
         self.epoch=0
         self.late=0
+        from performer_touch import TouchEngine
+        self.touch=TouchEngine(tuple(p for p in touch_programs if p in self.programs)) if touch_programs else None
 
     def trace(self,t,kind,ch,pitch,velocity=0,direct=False):
         if self.recorder is not None:
@@ -63,6 +65,10 @@ class Scheduler:
         if program in self.channels and program!=128:
             self.commands.put(("cc",self.epoch,self.channels[program],number,value))
 
+    def performer_control(self,observed,state,strength=None):
+        if self.touch is not None:
+            self.commands.put(('touch',self.epoch,observed,state,strength))
+
     def block(self,start,frames,synth,write):
         # start and event times share PortAudio stream/DAC clock.
         while True:
@@ -78,6 +84,7 @@ class Scheduler:
                 self.active.clear()
                 self.direct_ids.clear()
                 self.user_ids.clear()
+                if self.touch is not None:self.touch.reset()
                 for ch in self.channels.values():
                     synth.all_sounds_off(ch)
                 if hasattr(synth,"reset_room"):
@@ -131,10 +138,18 @@ class Scheduler:
                     self.trace(start,'off',ch,pitch)
                 self.active.clear()
                 self.direct_ids.clear()
+                self.user_ids.clear()
+                if self.touch is not None:self.touch.reset()
+            elif cmd[0]=='touch':
+                _,epoch,observed,state,strength=cmd
+                if epoch==self.epoch and self.touch is not None:
+                    self.touch.update(observed,state)
+                    if strength is not None:self.touch.stroke(observed,strength)
             elif cmd[0]=="cc":
                 _,epoch,ch,number,value=cmd
                 if epoch==self.epoch:
                     synth.cc(ch,number,value)
+                    self.trace(start,'cc',ch,number,value)
             else:
                 _,epoch,at,duration,ch,pitch,vel,ident,style,user=cmd
                 if epoch!=self.epoch:
@@ -170,6 +185,11 @@ class Scheduler:
                         self.held.append(event)
                     else:
                         heapq.heappush(self.events,event)
+        if self.touch is not None and self.touch.updates:
+            for program,value in self.touch.step(start,frames/self.rate).items():
+                ch=self.channels[program]
+                synth.cc(ch,11,value)
+                self.trace(start,'cc',ch,11,value)
         pos=0
         end=start+frames/self.rate
         while self.events and self.events[0][0]<end:
@@ -187,6 +207,18 @@ class Scheduler:
                 continue
             key=(ch,pitch)
             if on:
+                # Transform only generated pitched notes at their actual attack.
+                # Reuse their existing off event so reset/hold/retime stay coherent.
+                if self.touch is not None and ch!=9 and ident not in self.user_ids:
+                    off_index=next((i for i,e in enumerate(self.events) if e[1]==0 and e[2]==ident),None)
+                    if off_index is not None:
+                        off=self.events[off_index]
+                        duration=max(0.,off[0]-actual)
+                        if duration>0:
+                            vel,length=self.touch.attack(self.program_for_channel[ch],vel,duration,actual)
+                            if length<duration-1e-6:
+                                self.events[off_index]=(actual+length,*off[1:])
+                                heapq.heapify(self.events)
                 if key in self.active:
                     synth.noteoff(ch,pitch)
                     self.trace(actual,'off',ch,pitch)
@@ -208,12 +240,12 @@ class Scheduler:
 
 
 class LiveAudio:
-    def __init__(self,soundfont,programs,rate=48000,block=256,*,quality="light",patches=None,sfizz_lib=None,max_sfz=3,recorder=None,preload_sf2=False,role_seating=False):
+    def __init__(self,soundfont,programs,rate=48000,block=256,*,quality="light",patches=None,sfizz_lib=None,max_sfz=3,recorder=None,preload_sf2=False,role_seating=False,touch_programs=()):
         import sounddevice as sd
         from audio_bank import Bank
         self.rate=rate
         self.block_size=block
-        self.scheduler=Scheduler(rate,programs,recorder)
+        self.scheduler=Scheduler(rate,programs,recorder,touch_programs=touch_programs)
         self.synth=Bank(soundfont,self.scheduler.channels,rate,block,quality,patches,sfizz_lib,max_sfz,preload_sf2=preload_sf2,role_seating=role_seating)
         self.flags=0
         self.callback_load=0.
@@ -244,7 +276,8 @@ class LiveAudio:
             self.callback_worst=dict(time=time.monotonic(),frames=frames,seconds=load*frames/self.rate,load=load)
 
     def callback_diagnostics(self):
-        return dict(callback_count=self.callback_count,callback_overruns=self.callback_overruns,callback_worst=self.callback_worst)
+        return dict(callback_count=self.callback_count,callback_overruns=self.callback_overruns,callback_worst=self.callback_worst,
+                    performer_touch=self.scheduler.touch.diagnostics() if self.scheduler.touch is not None else None)
 
     def schedule_lead(self):
         # Reserve time for already queued output buffers. A scheduled drum must
@@ -263,6 +296,10 @@ class LiveAudio:
                 continue
             for number,value in zip((1,11),values):
                 self.scheduler.expression(program,number,value)
+
+    def performer_control(self,observed,state,strength=None):
+        target=self.stream.time+(observed-time.monotonic())
+        self.scheduler.performer_control(target,state,strength)
 
     def direct(self,pitch,program,velocity,duration):
         self.scheduler.note(None,duration,pitch,program,velocity)
