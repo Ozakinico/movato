@@ -109,12 +109,15 @@ class SlotProjection:
 
 class CachedDecoder:
     """Reuse a KV cache only if the entire prior token prefix is unchanged."""
-    def __init__(self, model, projection=None, stats=None):
+    def __init__(self, model, projection=None, stats=None, speculative=False):
         self.model = model
         self.prefix = []
         self.past = None
         self.projection=projection
         self.stats=stats
+        self.speculative=speculative
+        self.draft_attempts=0
+        self.draft_accepted=0
 
     def logits(self, ids, slot=None, compact=False):
         reuse = (self.past is not None and len(ids) > len(self.prefix)
@@ -146,6 +149,28 @@ class CachedDecoder:
         self.prefix=list(ids)
         return logits
 
+    def verify_duration(self,ids,draft):
+        if not (self.past is not None and len(ids)==len(self.prefix)+1 and ids[:-1]==self.prefix):
+            return None
+        rows=[self.projection.row_ids[1],self.projection.row_ids[2]]
+        logits,self.past=self.model.verify_tokens([ids[-1],DUR_OFFSET+draft],self.past,rows)
+        self.prefix=list(ids)+[DUR_OFFSET+draft]
+        self.draft_attempts+=1
+        if self.stats is not None:
+            self.stats['forward_calls']+=1
+            self.stats['cache_hits']+=1
+            self.stats['input_tokens']+=2
+            self.stats['projected_rows']+=sum(map(len,rows))
+            self.stats['draft_attempts']=self.draft_attempts
+        return logits
+
+    def resolve_duration(self,ids,accepted):
+        if accepted:self.draft_accepted+=1
+        else:
+            self.past=self.model.truncate_cache(self.past,len(ids))
+            self.prefix=list(ids)
+        if self.stats is not None:self.stats['draft_accepted']=self.draft_accepted
+
 
 class GenerationInterrupted(Exception):
     pass
@@ -161,6 +186,7 @@ def add_token(model, z, tokens, top_p, current_time, debug=False, guidance=None,
     history[::3] = [tok - offset for tok in history[::3]] # relativize time in the history buffer
 
     new_token = []
+    verified_pitch=None
     with torch.no_grad():
         for i in range(3):
             if cancelled is not None and cancelled():raise GenerationInterrupted('cancelled')
@@ -170,7 +196,22 @@ def add_token(model, z, tokens, top_p, current_time, debug=False, guidance=None,
             compact=bool(projection is not None and projection.enabled and
                          (guidance is None or hasattr(guidance,'compact')))
             tick=time.perf_counter() if decoder is not None and decoder.stats is not None else None
-            if decoder is None:
+            proposal=None
+            draft=None
+            if (i==1 and compact and decoder.speculative and
+                (decoder.draft_attempts<16 or decoder.draft_accepted/decoder.draft_attempts>=.25)):
+                from anticipation.speculative import duration_proposal
+                proposal=duration_proposal(tokens)
+                if proposal is not None:
+                    draft=int(torch.multinomial(proposal,1).item())
+                    result=decoder.verify_duration(ids,draft)
+                    if result is None:proposal=None
+                    else:logits,verified_pitch=result
+            if proposal is not None:
+                pass
+            elif i==2 and verified_pitch is not None:
+                logits=verified_pitch
+            elif decoder is None:
                 input_tokens = torch.tensor(ids).unsqueeze(0).to(model.device)
                 logits = model(input_tokens).logits[0,-1].clone()
             else:
@@ -212,8 +253,15 @@ def add_token(model, z, tokens, top_p, current_time, debug=False, guidance=None,
             probs=F.softmax(logits,dim=-1)
             if not torch.isfinite(probs).all() or probs.sum()<=0:
                 raise RuntimeError('No valid token probability remains after constraints')
-            token=torch.multinomial(probs,1)
-            token=int(rows[int(token.item())].item()) if rows is not None else int(token)
+            if proposal is not None:
+                from anticipation.speculative import corrected_sample
+                index,accepted=corrected_sample(probs,proposal,draft)
+                decoder.resolve_duration(ids,accepted)
+                if not accepted:verified_pitch=None
+                token=int(rows[index].item())
+            else:
+                token=torch.multinomial(probs,1)
+                token=int(rows[int(token.item())].item()) if rows is not None else int(token)
             if tick is not None:
                 decoder.stats['sampling_host_seconds']+=time.perf_counter()-tick
             new_token.append(token)
@@ -227,7 +275,7 @@ def add_token(model, z, tokens, top_p, current_time, debug=False, guidance=None,
     return new_token
 
 
-def generate(model, start_time, end_time, inputs=None, controls=None, top_p=1.0, debug=False, delta=DELTA*TIME_RESOLUTION, max_events=512, guidance=None, use_cache=True, fast=True, stats=None, deadline=None, cancelled=None):
+def generate(model, start_time, end_time, inputs=None, controls=None, top_p=1.0, debug=False, delta=DELTA*TIME_RESOLUTION, max_events=512, guidance=None, use_cache=True, fast=True, stats=None, deadline=None, cancelled=None, speculative=False):
     if inputs is None:
         inputs = []
 
@@ -279,7 +327,10 @@ def generate(model, start_time, end_time, inputs=None, controls=None, top_p=1.0,
     if hasattr(model,'decode_logits') and not use_cache:
         raise ValueError('MLX decoder requires use_cache=True')
     if stats is not None:stats.update(forward_calls=0,cache_hits=0,input_tokens=0,projected_rows=0,forward_host_seconds=0.,guidance_host_seconds=0.,sampling_host_seconds=0.,stop='horizon',events=0,fast=bool(projection and projection.enabled),covered_seconds=0.)
-    decoder=CachedDecoder(model,projection,stats) if use_cache else None
+    if speculative and not (projection and projection.enabled and hasattr(model,'verify_tokens') and getattr(model,'cache_mode',None)=='block'):
+        raise ValueError('duration speculation requires native MLX block cache and compact projection')
+    if stats is not None:stats.update(draft_attempts=0,draft_accepted=0)
+    decoder=CachedDecoder(model,projection,stats,speculative=speculative) if use_cache else None
     if debug:
         print('Current time:', current_time)
 
