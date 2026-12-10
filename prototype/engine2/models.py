@@ -16,7 +16,7 @@ MODEL_REVISION="290d400b909bdea061c4f364826c5dadb5ad95ba"
 
 
 class Anticipatory:
-    def __init__(self, device="cpu", revision=None, offline=False, cpu_threads=None, precision="float32", bits=0):
+    def __init__(self, device="cpu", revision=None, offline=False, cpu_threads=None, precision="float32", bits=0, attention_impl="eager"):
         import torch
         from transformers import AutoModelForCausalLM
         self.torch=torch
@@ -30,7 +30,13 @@ class Anticipatory:
         revision=revision or MODEL_REVISION
         if not re.fullmatch(r"[0-9a-f]{40}",revision):
             raise ValueError("model revision must be a full SHA-1 commit hash")
-        opts=dict(local_files_only=offline,trust_remote_code=False,use_safetensors=False,weights_only=True,revision=revision)
+        # The pinned checkpoint uses inverse-layer attention scaling. HF 4.49
+        # GPT-2 SDPA dispatch does not preserve this option; eager does.
+        # SDPA is retained only as an explicit diagnostic reference.
+        if attention_impl not in ("eager","sdpa"):raise ValueError("unsupported attention implementation")
+        if device=="mlx" and attention_impl!="eager":raise ValueError("MLX follows the checkpoint attention scaling")
+        self.attention_impl=attention_impl
+        opts=dict(local_files_only=offline,trust_remote_code=False,use_safetensors=False,weights_only=True,revision=revision,attn_implementation=attention_impl)
         base=AutoModelForCausalLM.from_pretrained(MODEL,**opts).eval()
         self.revision=getattr(base.config,"_commit_hash",None) or revision
         if device=="mlx":
