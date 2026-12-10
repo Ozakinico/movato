@@ -120,7 +120,6 @@ class CachedDecoder:
         reuse = (self.past is not None and len(ids) > len(self.prefix)
                  and ids[:len(self.prefix)] == self.prefix)
         suffix = ids[len(self.prefix):] if reuse else ids
-        tensor = torch.tensor(suffix, dtype=torch.long, device=self.model.device).unsqueeze(0)
         fast=self.projection is not None and self.projection.enabled and slot is not None
         if self.stats is not None:
             self.stats['forward_calls']+=1
@@ -136,6 +135,7 @@ class CachedDecoder:
                 full.scatter_(0,self.projection.rows[slot],logits)
                 return full
             return logits
+        tensor = torch.tensor(suffix, dtype=torch.long, device=self.model.device).unsqueeze(0)
         if fast:
             out=self.model.transformer(tensor,past_key_values=self.past if reuse else None,use_cache=True,return_dict=True)
             logits=(self.projection.compact if compact else self.projection.project)(out.last_hidden_state[0,-1],slot)
