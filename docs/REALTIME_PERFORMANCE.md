@@ -87,3 +87,21 @@ FP16は同じ数値基準で診断し、parityを満たすか確認後に実演�
     python benchmark_live_neural.py --device mlx --precision float16 --mlx-cache block --windows 6 --output auditions/mlx-block-fp16-live.json
 
 目標RTF .3、採用率99%以上は維持。100イベントを2小節で生成する場合、約301 forward / 1.333秒 = 226 forward/sが必要（prefill等を含む）。履歴圧縮や音数制限は今回導入しない。
+
+
+### Block KV cacheのM2実測（2026-12-10）
+
+固定128イベント履歴＋96イベント/288 token: FP32 block 98.26 token/s、最大KL 2.246e-7、Top10中央値100%。FP16 concat 133.27 token/s、block 139.24 token/s (+4.47%)、P95 11.07→8.17 ms。両FP16の最大KL 2.448e-4、Top10中央値100%で既定parity閾値内。CPUの速度が試行間で大きく異なるためCPU比13.5倍を安定した倍率とは扱わない。
+
+FP16 block連続6窓: AI採用6/6、bridge 0、中央値2.752秒、RTF .61917、675イベント、2031 forward、40.75 events/s、122.60 forward/s、forward平均7.21ms。43/80/116イベントの同一件数区間は前回concatより約7.8/8.4/9.4%短い。第4・5窓は164イベントずつ、締切余裕32/99ms。短時間の成功で99%を達成と判定しない。カメラ/音声同時負荷と聴感は未検証。
+
+次の検証: 同じseedとintent系列でrolling（通常履歴）、frozen（初回履歴固定）、empty（履歴なし）の条件を比較し、履歴によるイベント密度の増幅を調査する。生成音の数、音価中央値、50ms未満の音、発音時刻の種類・最大同時発音開始数、楽器別件数を記録。frozen/emptyは診断用のみでライブの代替ではなく、目標達成判定から除外する。音楽的制約・音符数・推論方式の既定値は変更しない。
+
+    for mode in rolling frozen empty; do
+      python benchmark_live_neural.py --device mlx --precision float16 --mlx-cache block --history-mode "$mode" --windows 12 --output "auditions/mlx-history-$mode.json"
+    done
+
+長時間試験:
+    python benchmark_live_neural.py --device mlx --precision float16 --mlx-cache block --windows 100 --require-target --output auditions/mlx-block-fp16-live-100.json
+
+目標は変更しない。さらなる最適化は履歴密度の原因調査と固定トークン測定に基づき、演算融合、サンプリングの効率化、投機的デコーディング等を評価する。
