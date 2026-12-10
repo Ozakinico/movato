@@ -64,3 +64,26 @@ def expressive_render(notes,programs,intent,seconds,*,section=None,harmony=(),th
         velocity=round(n.velocity+role_gain+accent+5*arc+16*(intent.energy-.5)+contour)
         out[i]=replace(n,velocity=max(1,min(127,velocity)))
     return tuple(sorted(out,key=lambda n:(n.start,n.program,n.pitch))),dict(revoiced=changes)
+
+
+def register_voicing(notes,programs,intent,*,theme=(),patches=None):
+    """A phrase-wide octave choice for the foreground, not random pitch edits.
+    Preserve interval contour, pitch classes, onset times and protected motifs.
+    """
+    notes=tuple(notes)
+    if not programs:return notes,0
+    lead=programs[0]
+    selected=[n for n in notes if n.program==lead]
+    if not selected or any(n.locked for n in selected) or any(n.program==lead for n in theme):
+        return notes,0
+    lo,hi=RANGES.get(lead,(50,90))
+    patch=(patches or {}).get(lead)
+    forbidden=set()
+    if patch is not None:
+        lo=max(lo,patch.playable[0]);hi=min(hi,patch.playable[1])
+        forbidden=set(patch.keyswitches.values())
+    center=sum(n.pitch for n in selected)/len(selected)
+    target=lo+(hi-lo)*(.18+.64*intent.register)
+    candidates=[0]+[shift for shift in (-12,12) if all(lo<=n.pitch+shift<=hi and n.pitch+shift not in forbidden for n in selected)]
+    shift=min(candidates,key=lambda x:(abs(center+x-target)+3.5*abs(x)/12,abs(x)))
+    return tuple(replace(n,pitch=n.pitch+shift) if n.program==lead and shift else n for n in notes),shift
