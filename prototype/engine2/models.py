@@ -50,7 +50,7 @@ class Anticipatory:
         else:
             self.model=base.to(device=device,dtype=getattr(torch,precision))
 
-    def generate(self, seconds, seed, locked=(), top_p=.92, max_events=384, profile='raw', bpm=108, programs=None, pitch_mask=None, use_cache=True, history=(), history_seconds=0., register=None, articulation=None, tension=None, tonal=None, density=None, flow=None, harmony=(), harmony_programs=(), program_priors=None, fast=True, deadline=None, cancelled=None, role_balance=0., role_targets=None):
+    def generate(self, seconds, seed, locked=(), top_p=.92, max_events=384, profile='raw', bpm=108, programs=None, pitch_mask=None, use_cache=True, history=(), history_seconds=0., register=None, articulation=None, tension=None, tonal=None, density=None, flow=None, harmony=(), harmony_programs=(), program_priors=None, fast=True, deadline=None, cancelled=None, role_balance=0., role_targets=None, role_mix=0., phrase_shape=0.):
         from anticipation.config import TIME_RESOLUTION, MAX_TIME, MAX_DUR
         from anticipation.vocab import TIME_OFFSET,DUR_OFFSET,NOTE_OFFSET,CONTROL_OFFSET,REST
         from anticipation.sample import generate
@@ -80,7 +80,7 @@ class Anticipatory:
         # Infill conditioning uses the vendored upstream sampler; locked input is
         # separately retained at original precision and velocity in the arranger.
         from guidance import SamplingGuidance
-        guidance=SamplingGuidance(profile,bpm,programs,pitch_mask,register=register,articulation=articulation,tension=tension,origin=origin,tonal=tonal,density=density,flow=flow,harmony=harmony,harmony_programs=harmony_programs,program_priors=program_priors,role_balance=role_balance,role_targets=role_targets)
+        guidance=SamplingGuidance(profile,bpm,programs,pitch_mask,register=register,articulation=articulation,tension=tension,origin=origin,tonal=tonal,density=density,flow=flow,harmony=harmony,harmony_programs=harmony_programs,program_priors=program_priors,role_balance=role_balance,role_targets=role_targets,role_mix=role_mix,phrase_shape=phrase_shape)
         import time
         started=time.perf_counter()
         stats={}
