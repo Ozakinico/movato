@@ -177,7 +177,7 @@ class SfizzVoice:
 
 class Bank:
     """Routing by channel. All loading and construction occur off the audio callback."""
-    def __init__(self,soundfont,channels,rate,block,quality="light",patches=None,sfizz_lib=None,max_sfz=3,*,preload_sf2=False):
+    def __init__(self,soundfont,channels,rate,block,quality="light",patches=None,sfizz_lib=None,max_sfz=3,*,preload_sf2=False,role_seating=False):
         import numpy as np
         self.np=np
         self.fluid=None
@@ -207,6 +207,8 @@ class Bank:
                 sfid=self.fluid.sfload(str(soundfont))
                 if sfid<0:
                     raise RuntimeError("SoundFont could not be loaded")
+                pitched=[p for p in channels if p!=128]
+                seats=dict(zip(pitched,(48,60,82,36,91,42,86,64,64))) if role_seating else {}
                 for p,c in sf2_channels.items():
                     bank,preset=(128,0) if p==128 else (0,p)
                     if self.fluid.program_select(c,sfid,bank,preset)!=0:
@@ -215,7 +217,7 @@ class Bank:
                     if p!=128:
                         from playing import family
                         pan={"strings":45,"brass":80,"winds":70,"bass":64,"keys":58,"guitar":78}.get(family(p),64)
-                        self.fluid.cc(c,10,pan)
+                        self.fluid.cc(c,10,seats.get(p,pan))
             if patches:
                 lib=sfizz_library(sfizz_lib)
                 for p,patch in patches.items():
