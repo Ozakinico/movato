@@ -36,6 +36,7 @@ def main():
             out.extend(logits)
         return out,elapsed
     with torch.inference_mode():
+        run(1)
         reference,rt=run(1)
         result=[]
         for b in sorted(set(a.blocks)):
