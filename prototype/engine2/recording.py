@@ -27,6 +27,7 @@ class Recorder:
         self.active={}
         self.notes=[]
         self.controls=[]
+        self.cc_events=[]
         self.origin=None
         self.end=None
         self.last_control=None
@@ -47,6 +48,7 @@ class Recorder:
                 self.close_note(key,t)
                 self.active[key]=(t,v,direct)
             elif kind=="off": self.close_note(key,t)
+            elif kind=="cc" and pitch==11 and p!=128:self.cc_events.append((t,p,pitch,v))
             elif kind=="end":
                 for key in list(self.active): self.close_note(key,t)
     def close_note(self,key,t):
@@ -64,14 +66,25 @@ class Recorder:
         # separate from the PortAudio clock used for note times.
         t0=self.controls[0]["time"] if self.controls else 0.
         controls=[{**c,"time":c["time"]-t0} for c in self.controls]
+        # Keep only controls of actually recorded instruments; collapse pre-roll
+        # to the last value per channel at the first note.
+        initial={};cc=[]
+        programs={n.program for n in notes}
+        if self.origin is not None:
+            for t,p,number,value in self.cc_events:
+                if p not in programs:continue
+                if t<=self.origin:initial[p,number]=value
+                else:cc.append((t-self.origin,p,number,value))
+            cc=[(0.,p,n,v) for (p,n),v in initial.items()]+cc
         meta={"format":"movato-dispatch-v1","time_basis":"PortAudio scheduled DAC time; not measured acoustic output",
               "controls_time_basis":"relative control clock; not sample-aligned",
-              "metadata":metadata or {},"notes":[asdict(n) for n in notes],"controls":controls}
+              "metadata":metadata or {},"notes":[asdict(n) for n in notes],"controls":controls,
+              "dispatch_cc11":[dict(start=t,program=p,controller=n,value=v) for t,p,n,v in cc]}
         dispatch_path,midi_path=recording_paths(base)
         dispatch_path.write_text(json.dumps(meta,indent=2),encoding="utf-8")
         if notes:
             from midi_io import write_midi
-            write_midi(midi_path,notes,120.)
+            write_midi(midi_path,notes,120.,controls=cc)
         return len(notes)
 
 def read_recording(path):
