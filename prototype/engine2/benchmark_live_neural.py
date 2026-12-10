@@ -5,7 +5,7 @@ The first phrase is a warm-up buffer; every subsequent phrase has only the
 preceding phrase's duration minus audio scheduling margin. Logical transport
 advances without sleeping; measured inference deadlines use monotonic time.
 """
-import argparse,json,time,statistics
+import argparse,json,time,statistics,math
 from pathlib import Path
 from live_plan import Planner
 from live_controls import Intent
@@ -34,21 +34,26 @@ def benchmark(model,bpm=108,bars=2,windows=6,seed=42,programs=(40,42,48,73,60),m
         phr=p.take(target-margin,v,lambda intent,n:bridge(previous,intent,n,programs),lookahead=margin)
         rows.append(dict(index=i+1,source=phr.source if phr.source=='model' else 'bridge',
             accepted=accepted,scheduled_notes=len(phr.notes),**diag))
-    return dict(bpm=bpm,bars=bars,phrase_seconds=duration,deadline_seconds=duration-margin,
+    rtf=sorted(x['rtf'] for x in rows)
+    return dict(p95_rtf=rtf[math.ceil(.95*len(rtf))-1],median_seconds=statistics.median(x['seconds'] for x in rows),deadline_fraction=sum(x['deadline_met'] for x in rows)/windows,bpm=bpm,bars=bars,phrase_seconds=duration,deadline_seconds=duration-margin,
         windows=windows,ai_windows=p.model_phrases-1,bridge_windows=p.fallback_phrases,
         ai_fraction=(p.model_phrases-1)/windows,median_rtf=statistics.median(x['rtf'] for x in rows),
         max_rtf=max(x['rtf'] for x in rows),rows=rows,
         limitation='logical transport, no camera/audio load, warmup excluded')
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--device',choices=('cpu','mps'),default='cpu')
+    p=argparse.ArgumentParser();p.add_argument('--device',choices=("cpu","mps","mlx"),default='cpu')
+    p.add_argument('--precision',choices=('float32','float16'),default='float32')
+    p.add_argument('--bits',type=int,choices=(0,4,8),default=0)
     p.add_argument('--threads',type=int,default=2);p.add_argument('--bpm',type=int,default=108)
     p.add_argument('--bars',type=int,choices=(1,2,4),default=2);p.add_argument('--windows',type=int,default=6)
     p.add_argument('--seed',type=int,default=42);p.add_argument('--margin',type=float,default=.32)
     p.add_argument('--offline',action='store_true');p.add_argument('--output',type=Path,default=Path('auditions/benchmark-live-neural.json'))
-    a=p.parse_args();m=Anticipatory(a.device,offline=a.offline,cpu_threads=a.threads)
+    p.add_argument('--require-target',action='store_true',help='fail if RTF > .3, AI fraction < .99, or fewer than 100 windows')
+    a=p.parse_args();m=Anticipatory(a.device,offline=a.offline,cpu_threads=a.threads,precision=a.precision,bits=a.bits)
     r=benchmark(m,a.bpm,a.bars,a.windows,a.seed,margin=a.margin)
-    r.update(device=a.device,threads=a.threads,revision=m.revision)
+    r.update(device=a.device,precision=a.precision,bits=a.bits,threads=a.threads,revision=m.revision)
     a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(json.dumps(r,indent=2))
     print(json.dumps(r))
+    if a.require_target and (a.windows<100 or r['median_rtf']>.3 or r['ai_fraction']<.99):raise SystemExit(1)
 if __name__=='__main__':main()
