@@ -31,7 +31,7 @@ from guide import draw_targets,panel,performance_panel
 from startup import CountStroke,ready_pose,count_point
 from coherent import Composer
 from live_preset import parse_live_args,intent_snapshot,intent_delta,musical_metrics,trial_task,trial_instruction
-from live_music import expressive_render,register_voicing
+from live_music import expressive_render,register_voicing,fit_live_theme
 from performer_touch import from_motion,Touch
 
 # Preserve and reuse ONLY the motion probe and fallback from movato, not melo.
@@ -626,6 +626,7 @@ def main():
                         req=planner.request(controller.intent,forecast=a.neural_live,now=now) if not a.neural_live or (remaining>lookahead+.12 and within_request_window and not (a.performer_touch and planner.current is None)) else None
                         if req is not None:
                             theme=director.recall(req.intent,req.seconds)
+                            if a.performer_touch:theme=fit_live_theme(theme,req.seconds,req.intent.bpm)
                             key=director.tonal() if a.legacy_composer or a.neural_live else composer.tonal()
                             req=replace(req,theme=theme if a.legacy_composer or a.thematic_live else (),tonal=key,harmony=plan_harmony(key,req.history,theme,req.intent,req.seconds,a.programs) if a.legacy_composer or a.thematic_live else ())
                             planner.pending=req
