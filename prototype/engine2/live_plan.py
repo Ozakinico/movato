@@ -199,6 +199,18 @@ class Planner:
                 for n in forecast_notes+actual_direct:
                     start=max(n.start,cutoff);end=min(n.end,phrase.seconds)
                     if end>start:context.append(replace(n,start=start-cutoff,duration=end-start))
+                # A shorter generation window must not imply a shorter musical memory.
+                # Only append previously committed, adjacent material; no invented future.
+                if self.performer_touch and self.bars==1 and abs(self.history_origin+self.history_seconds-phrase.origin)<.12:
+                    prior_window=min(self.history_seconds,max(0.,6.-window),max(0.,29.9-duration-window))
+                    if prior_window>0:
+                        prior_cutoff=self.history_seconds-prior_window
+                        previous=[]
+                        for n in self.history:
+                            start=max(n.start,prior_cutoff);end=min(n.end,self.history_seconds)
+                            if end>start:previous.append(replace(n,start=start-prior_cutoff,duration=end-start))
+                        context=previous+[replace(n,start=n.start+prior_window) for n in context]
+                        window+=prior_window
         req=Request(self.epoch,self.sequence,intent,duration,tuple(context),window,target=self.boundary,strict_target=forecast)
         self.pending=req
         return req
