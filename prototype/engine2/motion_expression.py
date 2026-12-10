@@ -28,11 +28,11 @@ class Features:
     extension: float|None=None
     palm_turn: float|None=None
 
-def body_sample(lm,aspect,hands,allow_partial=False):
+def body_sample(lm,aspect,hands,allow_partial=False,*,shoulder_visibility=.65,wrist_visibility=.65):
     """Shoulder-relative 2D coordinates; reject short/foreshortened baselines."""
     if not lm or len(lm)<17:
         return None
-    valid=lambda i: lm[i].visibility>=.65 and math.isfinite(lm[i].x) and math.isfinite(lm[i].y)
+    valid=lambda i: lm[i].visibility>=(shoulder_visibility if i in (11,12) else wrist_visibility) and math.isfinite(lm[i].x) and math.isfinite(lm[i].y)
     if not all(valid(i) for i in (11,12)): return None
     pts={i:(lm[i].x*aspect,lm[i].y) for i in (11,12,15,16) if valid(i)}
     if not allow_partial and not all(i in pts for i in (15,16)): return None
@@ -79,9 +79,10 @@ class ExpressionReader:
     """Independent fast/slow features. Dropouts and explicit strokes are excluded.
     A returning track needs fresh consecutive observations before changing intent.
     """
-    def __init__(self,sensitivity=1.):
+    def __init__(self,sensitivity=1.,warmup=.22):
         if not .5<=sensitivity<=2: raise ValueError('sensitivity must be .5–2')
         self.sensitivity=sensitivity
+        self.warmup=warmup
         self.reset()
     def reset(self):
         self.mask=None
@@ -131,7 +132,7 @@ class ExpressionReader:
         self.activity=blend(self.activity,clamp((magnitude-.08)/1.8),.85)
         spread=clamp((abs(coords[0]-coords[2])-.65)/2.2) if len(points)==2 else None
         height=clamp(.5-sum(coords[1::2])*.5/len(points))
-        if now-self.valid_since<.22:
+        if now-self.valid_since<self.warmup:
             return None
         # Each optional cue is smoothed independently; missing data is unknown.
         for name in ('reach','extension','palm_turn'):
@@ -191,3 +192,49 @@ def expression_blocked(now,direct_hold_until,gesture=(),melody=False):
     """A short pause for direct input, not for ordinary conducting or a merely
     armed ending posture. Ending transitions are handled by Session."""
     return bool(gesture) or melody or now<direct_hold_until
+
+
+class IndependentExpressionReader:
+    """Track each arm independently. A missing arm never invents a measurement
+    or resets the other arm. Only continuous expression uses this reader."""
+    def __init__(self,sensitivity=1.):
+        self.readers=[ExpressionReader(sensitivity,warmup=.12) for _ in range(2)]
+        self.sensitivity=sensitivity
+        self.reset()
+
+    def reset(self):
+        for r in self.readers:r.reset()
+        self.spread=None
+        self.last=None
+
+    def update(self,now,sample,excluded=False):
+        if sample is None or excluded:
+            self.reset()
+            return None
+        feats=[]
+        for r,p in zip(self.readers,(sample.left,sample.right)):
+            f=r.update(now,Sample(p,None,sample.openness,sample.reach,sample.extension,sample.palm_turn) if p is not None else None)
+            if f is not None:feats.append(f)
+        if not feats:return None
+        def avg(name):return sum(getattr(f,name) for f in feats)/len(feats)
+        if len(feats)==2 and sample.left is not None and sample.right is not None:
+            target=clamp((abs(sample.left[0]-sample.right[0])*self.sensitivity-.65)/2.2)
+            dt=.03 if self.last is None else max(0.,min(.25,now-self.last))
+            self.spread=target if self.spread is None else self.spread+(target-self.spread)*(1-math.exp(-dt/.30))
+            spread=self.spread
+        else:
+            self.spread=None
+            spread=None
+        self.last=now
+        return Features(spread,avg('height'),avg('speed'),avg('sharpness'),avg('activity'),
+            sample.openness,sample.reach,sample.extension,sample.palm_turn)
+
+class ExpressiveIntentFollower(IntentFollower):
+    """Single-arm dynamics use movement speed/activity rather than fictitious spread."""
+    def update(self,now,intent,features):
+        prior=self.last
+        v=super().update(now,intent,features)
+        if features is None or features.spread is not None:return v
+        dt=.033 if prior is None else min(.15,max(0.,now-prior))
+        target=clamp(.20+.55*clamp(features.speed/2.4)+.25*features.activity)
+        return replace(v,energy=intent.energy+(target-intent.energy)*(1-math.exp(-dt/.42)))
