@@ -16,18 +16,28 @@ MODEL_REVISION="290d400b909bdea061c4f364826c5dadb5ad95ba"
 
 
 class Anticipatory:
-    def __init__(self, device="cpu", revision=None, offline=False, cpu_threads=None):
+    def __init__(self, device="cpu", revision=None, offline=False, cpu_threads=None, precision="float32", bits=0):
         import torch
         from transformers import AutoModelForCausalLM
         self.torch=torch
-        if device=="cpu" and cpu_threads is not None:
+        if device not in ("cpu","mps","mlx"):raise ValueError("unsupported device")
+        if precision not in ("float32","float16"):raise ValueError("unsupported precision")
+        if bits not in (0,4,8) or (bits and device!="mlx"):raise ValueError("quantization requires MLX")
+        if device=="cpu" and precision!="float32":raise ValueError("CPU reference requires float32")
+        self.device,self.precision,self.bits=device,precision,bits
+        if cpu_threads is not None:
             torch.set_num_threads(cpu_threads)
         revision=revision or MODEL_REVISION
         if not re.fullmatch(r"[0-9a-f]{40}",revision):
             raise ValueError("model revision must be a full SHA-1 commit hash")
         opts=dict(local_files_only=offline,trust_remote_code=False,use_safetensors=False,weights_only=True,revision=revision)
-        self.model=AutoModelForCausalLM.from_pretrained(MODEL,**opts).to(device).eval()
-        self.revision=getattr(self.model.config,"_commit_hash",None) or revision
+        base=AutoModelForCausalLM.from_pretrained(MODEL,**opts).eval()
+        self.revision=getattr(base.config,"_commit_hash",None) or revision
+        if device=="mlx":
+            from mlx_decoder import MLXDecoder
+            self.model=MLXDecoder(base,precision,bits)
+        else:
+            self.model=base.to(device=device,dtype=getattr(torch,precision))
 
     def generate(self, seconds, seed, locked=(), top_p=.92, max_events=384, profile='raw', bpm=108, programs=None, pitch_mask=None, use_cache=True, history=(), history_seconds=0., register=None, articulation=None, tension=None, tonal=None, density=None, flow=None, harmony=(), harmony_programs=(), program_priors=None, fast=True, deadline=None, cancelled=None):
         from anticipation.config import TIME_RESOLUTION, MAX_TIME, MAX_DUR
