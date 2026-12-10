@@ -120,3 +120,25 @@ rollingの演奏音数（bridge再利用含む）1194は全てGM program 48、�
 この結果は履歴条件による生成密度・楽器偏りへの影響を強く示唆するが、単一seedであり因果関係一般化は未確認。frozenは診断上RTF目標内でも実際の連続性を保持しない。emptyも単一楽器化や145イベントの窓があり、履歴削除だけでは解決しない。rollingの生成済み素材をそのまま予測入力するPlanner.requestと、models.pyの末尾128音履歴、弱い静的program priorが原因候補。bridgeの重複を新規AI生成として数えない。
 
 次の優先検証: 現在の演奏から拍位置、モチーフ、和声、声部を保存する履歴表現（全履歴との比較）、楽器ごとの文脈・役割を条件にした生成と柔らかい楽器偏り抑制の比較。出力音符数の固定上限引き下げ・一律削除は性能対策として採用しない。複数seed、順序入替、同時I/Oおよび試聴で評価。短音の閾値診断をtick基準に揃える。今回は実装・既定値を変更せず、観測結果と仮説を記録。
+
+
+### 開発002: 構造化履歴・楽器バランス・MLX追加実験
+
+P0: `live_context.py` の sketch は過去の実音から拍/半拍ごとの代表音、外声、各楽器の最初と最後、実際の直接入力（locked）を選択し、音高・発音時刻・音価を保つ。新たな音は生成せず、演奏済み音も変更しない。モデルの従来の128音コンテキスト上限は維持されるため、選択された全音がモデルに必ず入るとは限らない。コードや調性を明示的に再推定する機構、長期モチーフ記憶は今後の課題。
+
+P0/P1: `--role-balance 2` は現在の窓内の生成音だけを数え、楽器ごとのソフトな役割目標比率に対して対数比の補正（±4 logits以内）を行う。lead/bass/supportと追加色彩声部の比率は実験用の仮説で、全楽器の出現・固定音数・固定コードを強制しない。オフライン生成とrolling既定値は変更しない。音質改善は未確認。
+
+P1: `--mlx-fused` は非量子化線形層に `mx.addmm` を使う実験オプション。MLX時の未使用PyTorch tensor確保も削除。重みとトークン定義は変更しないが丸め差と速度は実測する。参考 https://ml-explore.github.io/mlx/build/html/python/_autosummary/mlx.core.addmm.html
+
+P1: `verify_tokens` は固定された複数トークンを同じtargetモデルで因果マスク付き一括検証する前段。 `benchmark_verification.py` で1/3/6/12トークン単位の速度、逐次計算とのKL/Top10を比較。draft生成、採否・残差分布サンプリング、reject時のKV rollback、動的guideは未実装。投機的デコーディング自体の高速化はまだ主張できない。
+
+P2/P3: `benchmark_research_suite.py` は固定traceのFP16、融合FP16、INT8、INT4 parityを確認後、baseline/sketch/balance/combined/combined-fusedを複数seedで順序を変えながら別プロセス実行し、JSON/ログ/MIDI/summary.jsonを出力。量子化は同じFP16 dtypeで比較し、精度閾値不合格や実行失敗を明記。MIDIは実際に採用・スケジュールされた音を保存するためbridgeも含む。統計の楽器分布は新規AI採用音だけで算出する。長時間候補選定はAI採用率、最大楽器占有率、RTFを使う仮の順位で、聴感による選定の代替ではない。
+
+    python benchmark_research_suite.py --long
+    python benchmark_verification.py
+
+統合演奏の候補例（短時間比較結果と試聴が良ければ）:
+    python live.py --neural-live --device mlx --precision float16 --mlx-cache block --context-mode sketch --role-balance 2 --bars 2 --ensemble chamber --soundfont "$HOME/movato-sounds/generaluser.sf2" --log auditions/live-structured.json
+    python summarize_live_perf.py auditions/live-structured.json --require-target
+
+融合はparityと実測の両方が改善した場合に追加する。現時点ではrolling、balance=0、concat、非融合を既定とし、実機比較後に採用判断。目標RTF中央値<=.3、100窓以上のAI採用率>=.99、実演奏時のカメラ/音声安定性・聴感品質は維持する。
