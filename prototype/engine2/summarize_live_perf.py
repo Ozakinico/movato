@@ -99,6 +99,21 @@ def summarize(rows):
             ai_phrases=len(ms),median_notes_per_second=median([x['notes_per_second'] for x in ms if x['notes_per_second'] is not None]),
             median_pitch=median([x['mean_pitch'] for x in ms if x['mean_pitch'] is not None]),
             median_note_duration_seconds=median([x['median_duration_seconds'] for x in ms if x['median_duration_seconds'] is not None]))
+    # A cue can change between request and playback. Do not ascribe a
+    # generated phrase to the displayed task solely because it plays then.
+    task_pairs=Counter()
+    for phrase,_,request in matched:
+        observed=request['neural_request'].get('observed_trial_task')
+        playback=phrase.get('trial_task')
+        if observed and playback:task_pairs[(observed,playback)]+=1
+    paired_count=sum(task_pairs.values())
+    for task,summary in tasks.items():
+        same=[x['scheduled_music'] for x,_,q in matched if
+              q['neural_request'].get('observed_trial_task')==task and x.get('trial_task')==task
+              and x.get('scheduled_music',{}).get('notes',0)>0]
+        summary['same_task_ai_phrases']=len(same) if paired_count else None
+        summary['same_task_median_pitch']=median([x['mean_pitch'] for x in same if x.get('mean_pitch') is not None])
+        summary['same_task_median_notes_per_second']=median([x['notes_per_second'] for x in same if x.get('notes_per_second') is not None])
     stats=dict(schema=2 if modern else 1,preset=config.get('preset'),configuration=config,
         windows=count,ai_windows=ai,ai_fraction=ai/count if count else None,
         bridge_windows=sum(x['phrase']=='bridge' for x in phrases),
@@ -130,7 +145,9 @@ def summarize(rows):
         visible_arm_samples=dict(arms),
         motion_feature_samples=sum(x.get('features') is not None for x in interactions),
         usable_expression_fraction=sum(x.get('features') is not None and not x.get('expression_blocked',False) for x in interactions)/len(interactions) if interactions else None,
-        intent_ranges=ranges,guided_tasks=tasks,median_absolute_intent_delta=drift,request_to_phrase_median_seconds=median(lead),
+        intent_ranges=ranges,guided_tasks=tasks,
+        request_playback_task_pairs=[dict(request_task=a,playback_task=b,phrases=n) for (a,b),n in sorted(task_pairs.items())],
+        same_task_fraction=sum(n for (a,b),n in task_pairs.items() if a==b)/paired_count if paired_count else None,median_absolute_intent_delta=drift,request_to_phrase_median_seconds=median(lead),
         request_to_phrase_p95_seconds=p95(lead),
         thematic_ai_phrases=sum(r.get('theme_conditioned_notes',0)>0 for _,r,_ in matched),
         conditioned_motif_notes=sum(r.get('theme_conditioned_notes',0) for _,r,_ in matched),
