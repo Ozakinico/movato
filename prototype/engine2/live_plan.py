@@ -37,10 +37,11 @@ class Planner:
     A late result may be used at a later boundary, but not after reset or a major
     expression change. Never replace already scheduled/played user events.
     """
-    def __init__(self,bars=1):
+    def __init__(self,bars=1,*,continuous_intent=False):
         if bars not in (1,2,4):
             raise ValueError("bars must be 1, 2 or 4")
         self.bars=bars
+        self.continuous_intent=continuous_intent
         self.epoch=0
         self.reset()
 
@@ -60,6 +61,8 @@ class Planner:
         self.model_phrases=0
         self.fallback_phrases=0
         self.discarded=0
+        self.last_complete_reason=None
+        self.last_take_reason=None
         self.committed_origin=None
         self.committed_until=None
         self.paused=False
@@ -201,14 +204,18 @@ class Planner:
 
     def complete(self,req,notes):
         if req!=self.pending or req.epoch!=self.epoch:
+            self.last_complete_reason='stale_request'
             return False
         self.pending=None
         if req.strict_target and (self.boundary is None or req.target is None or abs(self.boundary-req.target)>.12):
             self.discarded+=1
+            self.last_complete_reason='target_shift'
             return False
         notes=tuple(n for n in notes if n.program!=128 and 0<=n.start<req.seconds)
         if not notes:
+            self.last_complete_reason='empty_or_incomplete'
             return False
+        self.last_complete_reason='ready'
         self.ready=(req,notes)
         return True
 
@@ -229,6 +236,23 @@ class Planner:
     def due(self,now,lookahead=.10):
         return not self.paused and self.boundary is not None and now+lookahead>=self.boundary
 
+    def rejection_reason(self,req,intent):
+        if req.epoch!=self.epoch:return 'epoch'
+        if req.strict_target and req.target is not None:
+            if self.boundary is None or abs(self.boundary-req.target)>.12:return 'target_shift'
+        elif req.target is not None and (self.boundary is None or self.boundary-req.target>max(8.,2*req.seconds)):
+            return 'stale_target'
+        if not .7<=intent.bpm/req.intent.bpm<=1.43:return 'tempo'
+        for field,limit in (('energy',.40),('register',.40),('articulation',.40),('tension',.40),
+                            ('density',.40),('flow',.40),('presence',.45)):
+            if abs(getattr(req.intent,field)-getattr(intent,field))>limit:return 'intent_'+field
+        if req.intent.profile!=intent.profile:
+            # In live continuous mode, a minor threshold crossing is not a
+            # discrete command. Large energy changes still reject stale music.
+            if not (self.continuous_intent and req.strict_target and abs(req.intent.energy-intent.energy)<=.15):
+                return 'profile'
+        return None
+
     def take(self,now,intent,fallback,director=None,*,lookahead=.10):
         if not self.due(now,lookahead):
             return None
@@ -244,18 +268,13 @@ class Planner:
         # Rebase after a missed phrase, rather than scheduling a burst of stale notes.
         origin=max(self.boundary,now) if now-self.boundary>duration else self.boundary
         chosen=None
+        self.last_take_reason='not_ready'
         if self.ready is not None:
             req,notes=self.ready
             self.ready=None
-            if (req.epoch==self.epoch and (abs(self.boundary-req.target)<=.12 if req.strict_target and req.target is not None else req.target is None or self.boundary-req.target<=max(8.,2*req.seconds)) and abs(req.intent.energy-intent.energy)<=.40
-                and abs(req.intent.register-intent.register)<=.40
-                and .7<=intent.bpm/req.intent.bpm<=1.43
-                and abs(req.intent.articulation-intent.articulation)<=.40
-                and abs(req.intent.tension-intent.tension)<=.40
-                and abs(req.intent.density-intent.density)<=.40
-                and abs(req.intent.flow-intent.flow)<=.40
-                and abs(req.intent.presence-intent.presence)<=.45
-                and req.intent.profile==intent.profile):
+            reason=self.rejection_reason(req,intent)
+            self.last_take_reason=reason or 'model'
+            if reason is None:
                 ratio=duration/req.seconds
                 chosen=Phrase("model",origin,duration,intent,tuple(
                     replace(n,start=n.start*ratio,duration=min(n.duration,req.seconds-n.start)*ratio)
