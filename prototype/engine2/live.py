@@ -605,7 +605,7 @@ def main():
                         planner.current=replace(phrase,notes=tuple(x.note for x in played))
                         trial_count+=1
                         if a.guided_trial:
-                            task=trial_instruction(trial_task(trial_count-1,a.trial_windows),a.ui_language)
+                            task=trial_instruction(trial_task(trial_count-1,a.trial_windows),a.ui_language,embodied=a.performer_touch)
                             if task!=trial_cue:
                                 trial_cue=task
                                 log.append({'trial_task':task[0],'prompt':task[1],'time':now,'scheduled_origin':phrase.origin,'window':trial_count-1,'epoch':planner.epoch})
