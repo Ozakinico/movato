@@ -131,6 +131,17 @@ def score_json(score):
             s.update(measure=bar,beat=str(beat),metrical_weight=score.meter.weight(s['start']),note_type=VALUES[s['duration']][0],dots=VALUES[s['duration']][1])
     return d
 
+def score_from_json(data):
+    """Reopen our exported score, ignoring derived display-only fields."""
+    from dataclasses import fields
+    from score_core import Meter,Tempo,TempoMap,Score,Voice,Symbol
+    if data.get('ppq')!=PPQ:raise ValueError('unsupported or missing score resolution')
+    names={f.name for f in fields(Symbol)}
+    voices=tuple(Voice(v['name'],v['program'],tuple(Symbol(**{k:x for k,x in s.items() if k in names}) for s in v['symbols']))
+        for v in data['voices'])
+    return Score(Meter(**data['meter']),TempoMap(tuple(Tempo(**x) for x in data['tempo']['points'])),
+        data['bars'],voices,data['key'],data['mode'])
+
 def save_score(base,score,soundfont=None,*,analysis=None,groove=None,mix=None,stems=False,expressive=True):
     from export_take import render
     base=Path(base);base.parent.mkdir(parents=True,exist_ok=True)

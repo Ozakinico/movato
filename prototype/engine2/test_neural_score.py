@@ -129,3 +129,20 @@ class NeuralScoreTests(unittest.TestCase):
             for x,y in zip(a.symbols,v.symbols):
                 self.assertEqual(replace(y,velocity=x.velocity),x)
                 if x.locked:self.assertEqual(x,y)
+
+    def test_reopen_and_remix_keeps_entire_score(self):
+        from score_export import save_score
+        from remix_neural import reopen,edit_mix
+        ns=(Event(0,1,64,40),Event(0,1,67,40),Event(0,1,48,42))
+        s,_=to_score(ns,2,120,Meter(),Key(),(40,42,48))
+        mix=plan_mix(s,(.2,.9))
+        with tempfile.TemporaryDirectory() as d:
+            p=Path(d)/'source'
+            save_score(p,s,mix=mix,expressive=False)
+            restored,old,g,data=reopen(p.with_suffix('.json'))
+            self.assertEqual(restored,s);self.assertEqual(old,mix)
+            self.assertFalse(data['expressive_gate'])
+            edited=edit_mix(s,old,volume=((40,85),),pan=((40,40),))
+            self.assertTrue(all(edited[v.name].volume==85 and edited[v.name].pan==40 for v in s.voices if v.program==40))
+            self.assertTrue(all(edited[v.name]==old[v.name] for v in s.voices if v.program==42))
+            with self.assertRaises(ValueError):edit_mix(s,old,volume=((73,100),))
