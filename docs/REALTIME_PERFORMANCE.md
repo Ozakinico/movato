@@ -142,3 +142,37 @@ P2/P3: `benchmark_research_suite.py` は固定traceのFP16、融合FP16、INT8�
     python summarize_live_perf.py auditions/live-structured.json --require-target
 
 融合はparityと実測の両方が改善した場合に追加する。現時点ではrolling、balance=0、concat、非融合を既定とし、実機比較後に採用判断。目標RTF中央値<=.3、100窓以上のAI採用率>=.99、実演奏時のカメラ/音声安定性・聴感品質は維持する。
+
+
+### 2026-12-10 実機レビュー: structured context + balance
+
+3 seeds × 12窓、MLX FP16 block、108 BPM:
+| config | median RTF | AI adoption | pooled max program share |
+| --- | ---: | ---: | ---: |
+| baseline | .46945 | 34/36 | .7683 |
+| sketch | .18050 | 36/36 | .6193 |
+| balance | .22165 | 28/36 | .4481 |
+| combined | .19214 | 35/36 | .3282 |
+| combined-fused | .19005 | 36/36 | .3316 |
+
+combined-fused holdout seed 1042、100窓: median RTF .20861 (0.927秒)、P95 .50596、AI採用98/100、最大楽器占有率 .3255、採用区間の単一楽器率0、短音率 .01414。計算速度の目標は満たすが採用率99%以上は未達。raw per-window rowsが未提出のため2失敗の停止理由は断定しない。第53窓 RTF .97795、第54窓 .92766（ガード境界近傍）。camera/audioなし。seed43のcombined/combined-fusedは全271音program73のみ、seed44のcombined-fusedは50ms未満58.48%。pooled distributionだけでは個々の崩壊を見逃す。聴感未評価。
+
+固定288トークン: FP16 197.19 t/s、fused 173.51 t/s（双方parity合格）。INT8 308.26 t/sだがmax KL .01208で不合格、INT4 268.14 t/s/max KL 1.188で不合格。fusedは固定入力で遅いので既定変更しない。teacher-forced 1/3/6/12 token検証157.01/308.96/632.68/1033.74 t/s。12 tokenのmax KL .0001205、Top10中央値1.0。実際の生成速度ではない。
+
+### V2: 安定性・アンサンブル・精度保持高速化の追加実験
+
+- `--role-mix .4`: 直近32音の楽器占有率が55%超の場合のみ、優勢度に応じて最大40%の確率質量を不足声部へ再配分。選択可能な楽器群の合計logsumexp、各楽器内の条件付きpitch分布、hard mask、REST/drum logitsをtop-p前に保持。6音未満や選択可能楽器が1種類以下の場合は補正なし。楽器比率や全楽器出現を保証しない。静的logit補正を超えた実験であり音楽品質未検証。
+- `--phrase-shape 2`: 拍長、articulation、flow、直近短音率に応じて極端な短音をソフトに抑制。密な発音開始が続く場合に短い次のonset間隔へ緩やかな負バイアス。同時発音は既存polyphony制約に従う。音符を後処理で削らず、音数上限や最短音価も追加しない。値は仮説として比較。
+- `--bits 8 --mlx-quant-scope mlp|attention|head`: それぞれの演算群だけINT8、他はFP16。全体量子化と同じ精度基準を適用し、合格した方式だけ連続生成候補にする。精度改善・速度は未計測。
+- `--speculative-duration`: 直近32音価の分布から音価候補を1つ予測し、MLX block KV cache上で音価/音高の2位置をtargetで一括計算。通常と同じguidance+top-p後の音価確率pに対し、qからの候補をmin(1,p/q)で受理、棄却時はmax(p-q,0)から再抽選してcacheの有効長を戻す。受理時のみ音高logitsを再利用。採否分布の単体テストとcache rollbackテストあり。数値誤差・乱数消費順は従来と異なる。16試行以降の累積受理率25%未満なら以降の当該フレーズで投機停止。速度や聴感は未検証、フル12token投機ではない。固定2token verification parityを実験参加条件にする。
+- benchmark V2はworker全体のRTFを追加し、従来RTFとworker RTF両方の中央値<=.3およびAI>=.99、100窓以上を要求。失敗窓のstop、margin、eventsをsummaryに保存。候補選定はseed単位の単一楽器率<=25%、50ms未満音率<=20%を仮の品質診断閾値にし、採用率・最悪seedの偏り・短音率・P95・medianを比較。該当候補がない場合も診断候補として長時間試験するが品質合格とはしない。108/144 BPMで異なるholdout seedの100窓ずつを検証。BPM指定時はそのBPMと144（指定が144なら108）。聴感評価の代替ではない。
+- 既定のrolling/role balance=0/role mix=0/phrase shape=0/non-speculativeは維持。既存のcombined-fusedを比較基準として残す。
+
+一括実機検証（以前の出力を上書きしない）:
+    python -m unittest -v test_sampling test_live_neural test_live_budget
+    python benchmark_research_suite.py --v2 --long --output auditions/research-suite-v2
+
+結果は auditions/research-suite-v2/summary.json（MIDIは個別比較）。旧verificationを再計測する場合:
+    python benchmark_verification.py --blocks 1 2 3 6 12 --require-parity --output auditions/verification-v2.json
+
+Apple runnerが利用できない場合、M2で実機検証する。目標は維持し、最終判定はcamera/audio同時稼働と聴感試験後。
