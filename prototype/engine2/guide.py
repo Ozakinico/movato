@@ -106,7 +106,7 @@ def panel(cv,image,controller,planner,now,held,drums,last_hit,status,debug=False
 
 
 def performance_panel(cv,image,controller,planner,now,held,*,tracked,usable,arms,model_status,model_ready,
-                      trial=None,debug=False,details=(),guided=False,manual=False,japanese_font=None):
+                      trial=None,debug=False,details=(),guided=False,manual=False,japanese_font=None,performer_state=None,performer_mode=False):
     """Performer-facing HUD. Show measured control state, not invented feedback.
     Debug overlay remains available independently. No camera-image persistence."""
     import numpy as np
@@ -170,13 +170,16 @@ def performance_panel(cv,image,controller,planner,now,held,*,tracked,usable,arms
     tracking=('KEYBOARD' if arms is None else 'EXPRESSION ACTIVE' if usable else
               'TRACKING / WARMING UP' if tracked else 'SHOW SHOULDERS AND HANDS')
     if ja:tracking='キーボード操作' if arms is None else '身体操作を反映中' if usable else '認識中：少し待つ' if tracked else '両肩と手を画面内に戻す'
+    if performer_mode and performer_state is not None:tracking='演奏表現を操作中' if ja else 'LIVE EXPRESSION INPUT'
     label(tracking,18,99,.44,mint if usable else warn)
     if arms is not None:
         label(f'認識した腕：{arms}/2' if ja else f'{arms}/2 arms   |   {model_status}',w//2,99,.42,muted)
     if trial:label(f'進捗 {trial[0]}' if ja else f'Trial {trial[0]}',w-118,49,.42,muted)
     axes=(('DYNAMICS',controller.intent.energy),('REGISTER',controller.intent.register),
           ('DENSITY',controller.intent.density),('ARTICULATION',controller.intent.articulation))
-    if ja:axes=tuple((name,v) for name,(_,v) in zip(('強弱','音域','密度','奏法'),axes))
+    if performer_state is not None:
+        axes=(('DYNAMICS',performer_state.energy),('FOCUS',performer_state.register),('DENSITY',performer_state.density),('ARTICULATION',performer_state.articulation))
+    if ja:axes=tuple((name,v) for name,(_,v) in zip(('強弱','高低の比重' if performer_mode else '音域','伴奏の比重' if performer_mode else '密度','奏法'),axes))
     cell=(w-36)//4
     for i,(name,value) in enumerate(axes):
         x=18+i*cell
