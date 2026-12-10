@@ -300,6 +300,7 @@ def main():
             while True:
                 hits=[]
                 stroke_strength=None
+                touch_state=None
                 gesture=()
                 hold_action=None
                 ready=False
@@ -319,6 +320,7 @@ def main():
                     fermata.reset()
                     last_motion_state=controller.state
                 now=time.monotonic()
+                observed_at=now
                 if a.keyboard:
                     image=np.zeros((480,640,3),dtype=np.uint8)
                     tracking_ok=True
@@ -327,6 +329,7 @@ def main():
                 else:
                     ok,image=cap.read()
                     now=time.monotonic()
+                    observed_at=now  # capture read completion; excludes camera exposure/buffering
                     if not ok:
                         log.append({'error':'camera_read_failed','time':now})
                         break
@@ -635,11 +638,11 @@ def main():
                             model_status="generating"
                     controller.tick(time.monotonic())
                     if controller.state=="PERFORMING" and a.performer_touch:
-                        state=(Touch(controller.intent.energy,controller.intent.register,controller.intent.density,controller.intent.articulation) if a.keyboard else from_motion(controller.intent,features)) if not blocked and not session.held else None
+                        touch_state=(Touch(controller.intent.energy,controller.intent.register,controller.intent.density,controller.intent.articulation) if a.keyboard else from_motion(controller.intent,features)) if not blocked and not session.held else None
                         # Use the camera observation clock, not a fictitious acoustic timestamp.
-                        audio.performer_control(now,state,stroke_strength if state is not None else None)
-                        if stroke_strength is not None and state is not None:
-                            log.append({'performer_stroke':stroke_strength,'time':now,'epoch':planner.epoch,'trial_task':trial_cue[0] if trial_cue else None})
+                        audio.performer_control(observed_at,touch_state,stroke_strength if touch_state is not None else None)
+                        if stroke_strength is not None and touch_state is not None:
+                            log.append({'performer_stroke':stroke_strength,'time':now,'observation_time':observed_at,'epoch':planner.epoch,'trial_task':trial_cue[0] if trial_cue else None})
                     elif controller.state=="PERFORMING":
                         values=expression.update(now,controller.intent)
                         if values is not None:
@@ -678,7 +681,7 @@ def main():
                     display=performance_panel(cv2,image,controller,planner,now,session.held,tracked=tracking_ok,
                         usable=features is not None and not blocked,arms=None if a.keyboard else sum(p is not None for p in (expression_sample.left,expression_sample.right)) if expression_sample else 0,
                         model_status=model_status,model_ready=model is not None or a.fallback_only,trial=trial,
-                        debug=a.debug_ui,details=lines,guided=a.guided_trial,manual=a.manual_transport,japanese_font=japanese_font)
+                        debug=a.debug_ui,details=lines,guided=a.guided_trial,manual=a.manual_transport,japanese_font=japanese_font,performer_state=touch_state,performer_mode=a.performer_touch)
                 else:
                     display=panel(cv2,image,controller,planner,now,session.held,a.drums,last_drum,
                         status,a.debug_ui,lines,input_role,session.rearm_block,count_stroke,guided=a.guided_trial)
