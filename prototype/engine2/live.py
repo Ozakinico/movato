@@ -111,7 +111,9 @@ def main():
     p.add_argument("--sfizz-lib",type=Path,help="native sfizz 1.2.3 shared library")
     p.add_argument("--quality",choices=("light","balanced","cinematic"),default="light")
     p.add_argument("--max-sfz",type=int,choices=range(1,9),default=3)
-    p.add_argument("--device",choices=("cpu","mps"),default="cpu")
+    p.add_argument("--device",choices=("cpu","mps","mlx"),default="cpu")
+    p.add_argument("--precision",choices=("float32","float16"),default="float32")
+    p.add_argument("--bits",type=int,choices=(0,4,8),default=0,help="experimental MLX weight quantization")
     p.add_argument("--ai-threads",type=int,choices=range(1,9),default=2,help="limit CPU inference threads for live audio")
     p.add_argument("--offline",action="store_true")
     p.add_argument("--fallback-only",action="store_true")
@@ -145,6 +147,8 @@ def main():
     p.add_argument("--record",type=Path,help="optional MIDI and dispatched-note JSON recording base path")
     p.add_argument("--log",type=Path,default=Path("auditions/live.json"))
     a=p.parse_args()
+    if a.bits and a.device!="mlx":p.error("--bits requires --device mlx")
+    if a.device=="cpu" and a.precision!="float32":p.error("CPU reference requires float32")
     if a.neural_live and (a.legacy_composer or a.fallback_only):p.error('--neural-live requires the model and is exclusive with legacy composer')
     a.bars=a.bars or (2 if a.neural_live else 1)
     from live_neural import generate_live,bridge
@@ -224,9 +228,9 @@ def main():
             pose=MotionTracker(mp,a.motion,not a.no_hands)
         if not a.fallback_only:
             from models import Anticipatory
-            loading=worker.submit(Anticipatory,a.device,None,a.offline,a.ai_threads)
+            loading=worker.submit(Anticipatory,a.device,None,a.offline,a.ai_threads,a.precision,a.bits)
         with LiveAudio(a.soundfont,audio_programs,a.rate,a.block,quality=a.quality,patches=patches,sfizz_lib=a.sfizz_lib,max_sfz=a.max_sfz,recorder=recorder) as audio:
-            log.append({"camera":a.camera,"camera_name":camera_device.name if camera_device else None,"camera_backend":camera_device.backend if camera_device else None,"motion":a.motion,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"tempo_mode":a.tempo_mode,"drums":a.drums,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
+            log.append({"device":a.device,"precision":a.precision,"bits":a.bits,"camera":a.camera,"camera_name":camera_device.name if camera_device else None,"camera_backend":camera_device.backend if camera_device else None,"motion":a.motion,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"tempo_mode":a.tempo_mode,"drums":a.drums,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
             session=Session(controller,planner,director,expression,ending,audio,patches,log.append)
             while True:
                 hits=[]
@@ -368,7 +372,7 @@ def main():
                         result=future.result()
                         if a.neural_live:
                             notes,stats=result
-                            log.append({'neural_inference':stats,'time':now})
+                            log.append({'neural_inference':stats,'time':now,'sequence':pending_req.sequence})
                         else:notes=result
                         accepted=planner.complete(pending_req,notes)
                         model_status="model ready" if accepted else "model result discarded"
@@ -484,7 +488,7 @@ def main():
                             audio.schedule(phrase.origin+n.start,n,item.style)
                         # Future context uses the actual scheduled notes after range fitting.
                         planner.current=replace(phrase,notes=tuple(x.note for x in played))
-                        log.append({"phrase":phrase.source,"origin":phrase.origin,
+                        log.append({"phrase":phrase.source,"origin":phrase.origin,"time":now,
                             "seconds":phrase.seconds,"intent":vars(phrase.intent),"notes":len(played),
                             "articulations":dict(Counter(x.style for x in played)), "form":director.state,"tonal":director.tonal(),"theme_return":bool(theme or (phrase.request and phrase.request.theme))})
                     if model is not None and future is None and time.monotonic()>=retry_at:
