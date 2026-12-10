@@ -27,6 +27,7 @@ def note_metrics(notes,seconds):
 
 def benchmark(model,bpm=108,bars=2,windows=6,seed=42,programs=(40,42,48,73,60),margin=.32,history_mode='rolling',context_mode='rolling',balance=0.,include_notes=False):
     if windows<1 or not 43<=bpm<=210 or not 0<margin<bars*240/bpm:raise ValueError('invalid benchmark configuration')
+    if not 0<=balance<=4:raise ValueError('invalid role balance')
     if history_mode not in ('rolling','frozen','empty'):raise ValueError('invalid history mode')
     v=Intent(bpm,energy=.5,density=.52,flow=.72)
     p=Planner(bars);duration=p.duration(v)
@@ -88,7 +89,7 @@ def main():
     if a.require_target and a.history_mode!='rolling':p.error('target verification requires rolling history')
     m=Anticipatory(a.device,offline=a.offline,cpu_threads=a.threads,precision=a.precision,bits=a.bits,mlx_cache=a.mlx_cache,mlx_fused=a.mlx_fused)
     r=benchmark(m,a.bpm,a.bars,a.windows,a.seed,margin=a.margin,history_mode=a.history_mode,context_mode=a.context_mode,balance=a.role_balance,include_notes=a.include_notes)
-    r.update(device=a.device,precision=a.precision,bits=a.bits,mlx_cache=a.mlx_cache,mlx_fused=a.mlx_fused,threads=a.threads,revision=m.revision)
+    r.update(seed=a.seed,device=a.device,precision=a.precision,bits=a.bits,mlx_cache=a.mlx_cache,mlx_fused=a.mlx_fused,threads=a.threads,revision=m.revision)
     a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(json.dumps(r,indent=2))
     print(json.dumps({**r,'rows':[{k:v for k,v in x.items() if k!='notes'} for x in r['rows']]}))
     if a.require_target and (a.windows<100 or r['median_rtf']>.3 or r['ai_fraction']<.99):raise SystemExit(1)
