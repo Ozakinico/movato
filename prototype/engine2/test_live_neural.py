@@ -66,3 +66,35 @@ class LiveNeuralTests(unittest.TestCase):
                 self.assertTrue(all(x['history']['notes']==0 for x in r['rows']))
             if mode=='frozen':
                 self.assertTrue(all(x['history']==r['rows'][0]['history'] for x in r['rows']))
+
+    def test_sketch_keeps_endpoints_outer_voices_and_user_input(self):
+        from live_context import sketch
+        dense=tuple(Event(i*.02,.04,60+i%4,48) for i in range(100))
+        extra=(Event(.03,.5,40,42),Event(1.9,.2,81,40),Event(1.2,.1,36,128,locked=True))
+        original=dense+extra
+        s=sketch(original,2.5,120,(40,42,48),.5)
+        self.assertTrue(set(extra).issubset(s))
+        self.assertTrue(set(s).issubset(original))
+        self.assertTrue(len(s)<len(original))
+        self.assertEqual(s,sketch(original,2.5,120,(40,42,48),.5))
+
+    def test_role_balance_softly_counteracts_dominance(self):
+        from live_context import role_targets,balance_bias
+        targets=role_targets((40,42,48,73,60))
+        self.assertAlmostEqual(sum(targets.values()),1.)
+        self.assertTrue(all(abs(v)<1e-9 for v in balance_bias({},targets,2.).values()))
+        bias=balance_bias({48:100},targets,2.)
+        self.assertLess(bias[48],0)
+        self.assertGreater(bias[40],0)
+        self.assertTrue(all(-4<=v<=4 for v in bias.values()))
+
+    def test_experimental_worker_and_benchmark(self):
+        from benchmark_live_neural import benchmark
+        m=Fake()
+        r=benchmark(m,windows=3,context_mode='sketch',balance=2.,include_notes=True)
+        self.assertEqual(r['ai_windows'],3)
+        self.assertEqual(r['context_mode'],'sketch')
+        self.assertEqual(r['rows'][0]['conditioning']['notes'],2)
+        self.assertEqual(len(r['rows'][0]['notes']),2)
+        self.assertEqual(m.calls[-1]['role_balance'],2.)
+        self.assertAlmostEqual(sum(m.calls[-1]['role_targets'].values()),1.)
