@@ -208,13 +208,13 @@ class Scheduler:
 
 
 class LiveAudio:
-    def __init__(self,soundfont,programs,rate=48000,block=256,*,quality="light",patches=None,sfizz_lib=None,max_sfz=3,recorder=None,preload_sf2=False):
+    def __init__(self,soundfont,programs,rate=48000,block=256,*,quality="light",patches=None,sfizz_lib=None,max_sfz=3,recorder=None,preload_sf2=False,role_seating=False):
         import sounddevice as sd
         from audio_bank import Bank
         self.rate=rate
         self.block_size=block
         self.scheduler=Scheduler(rate,programs,recorder)
-        self.synth=Bank(soundfont,self.scheduler.channels,rate,block,quality,patches,sfizz_lib,max_sfz,preload_sf2=preload_sf2)
+        self.synth=Bank(soundfont,self.scheduler.channels,rate,block,quality,patches,sfizz_lib,max_sfz,preload_sf2=preload_sf2,role_seating=role_seating)
         self.flags=0
         self.callback_load=0.
         self.callback_peak=0.
