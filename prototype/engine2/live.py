@@ -30,6 +30,7 @@ from rhythm import next_slot,align_generated,accompaniment
 from guide import draw_targets,panel
 from startup import CountStroke,ready_pose,count_point
 from coherent import Composer
+from live_preset import parse_live_args,intent_snapshot,intent_delta,musical_metrics
 
 # Preserve and reuse ONLY the motion probe and fallback from movato, not melo.
 PHASE1=Path(__file__).resolve().parent.parent/"phase1"
@@ -106,6 +107,9 @@ def generate_ideas(model,req,seed,programs):
 
 def main():
     p=argparse.ArgumentParser()
+    p.add_argument('--preset',choices=('adaptive-shape-m2',),help='validated neural benchmark configuration for live trials')
+    p.add_argument('--continuous-intent',action='store_true',help='allow small profile crossings without discarding neural phrases')
+    p.add_argument('--trial-windows',type=int,default=0,help='auto finish after this many sustained scheduled phrases')
     p.add_argument("--soundfont",type=Path)
     p.add_argument("--bank",type=Path,help="optional SFZ patch manifest")
     p.add_argument("--sfizz-lib",type=Path,help="native sfizz 1.2.3 shared library")
@@ -154,7 +158,8 @@ def main():
     p.add_argument("--rate",type=int,default=48000)
     p.add_argument("--record",type=Path,help="optional MIDI and dispatched-note JSON recording base path")
     p.add_argument("--log",type=Path,default=Path("auditions/live.json"))
-    a=p.parse_args()
+    a=parse_live_args(p)
+    if a.trial_windows<0:p.error('--trial-windows must be nonnegative')
     if a.speculative_duration and (a.device!='mlx' or a.mlx_cache!='block'):p.error('speculation requires MLX block cache')
     if not 0<=a.role_mix<=1 or not 0<=a.phrase_shape<=4:p.error('invalid adaptive guide')
     if not 0<=a.role_balance<=4:p.error('--role-balance must be 0–4')
@@ -166,6 +171,9 @@ def main():
     from live_budget import LiveBudget
     budget=LiveBudget()
     telemetry_at=0.
+    interaction_at=0.
+    trial_count=0
+    trial_finished=False
     import secrets
     run_seed=a.seed if a.seed is not None else secrets.randbits(32)
     if not 0<=a.tempo_assist<=1: p.error('tempo assist must be 0–1')
@@ -189,7 +197,7 @@ def main():
     import cv2
     import numpy as np
     controller=Controller(a.bpm,a.tempo_assist,a.tempo_mode=='follow',allow_left_cue=a.left_cue)
-    planner=Planner(a.bars)
+    planner=Planner(a.bars,continuous_intent=a.continuous_intent)
     conductor=ConductorClock()
     fermata=FermataGesture()
     calibration=Calibration()
@@ -244,7 +252,7 @@ def main():
             from models import Anticipatory
             loading=worker.submit(Anticipatory,a.device,None,a.offline,a.ai_threads,a.precision,a.bits,mlx_cache=a.mlx_cache,mlx_fused=a.mlx_fused,mlx_quant_scope=a.mlx_quant_scope)
         with LiveAudio(a.soundfont,audio_programs,a.rate,a.block,quality=a.quality,patches=patches,sfizz_lib=a.sfizz_lib,max_sfz=a.max_sfz,recorder=recorder) as audio:
-            log.append({"device":a.device,"precision":a.precision,"mlx_cache":a.mlx_cache,"mlx_fused":a.mlx_fused,"mlx_quant_scope":a.mlx_quant_scope,"context_mode":a.context_mode,"role_balance":a.role_balance,"role_mix":a.role_mix,"phrase_shape":a.phrase_shape,"speculative":a.speculative_duration,"bits":a.bits,"camera":a.camera,"camera_name":camera_device.name if camera_device else None,"camera_backend":camera_device.backend if camera_device else None,"motion":a.motion,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"tempo_mode":a.tempo_mode,"drums":a.drums,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
+            log.append({"event":"configuration","schema":2,"preset":a.preset,"continuous_intent":a.continuous_intent,"free_generated_timing":a.free_generated_timing,"keyboard":a.keyboard,"bars":a.bars,"ensemble":a.ensemble,"programs":list(a.programs),"trial_windows":a.trial_windows,"device":a.device,"precision":a.precision,"mlx_cache":a.mlx_cache,"mlx_fused":a.mlx_fused,"mlx_quant_scope":a.mlx_quant_scope,"context_mode":a.context_mode,"role_balance":a.role_balance,"role_mix":a.role_mix,"phrase_shape":a.phrase_shape,"speculative":a.speculative_duration,"bits":a.bits,"camera":a.camera,"camera_name":camera_device.name if camera_device else None,"camera_backend":camera_device.backend if camera_device else None,"motion":a.motion,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"tempo_mode":a.tempo_mode,"drums":a.drums,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
             session=Session(controller,planner,director,expression,ending,audio,patches,log.append)
             while True:
                 hits=[]
@@ -254,6 +262,8 @@ def main():
                 auto_melody=False
                 motion_sample=None
                 lm=None
+                features=None
+                blocked=False
                 if controller.state!=last_motion_state:
                     if controller.state not in ('ARMED','COUNT_IN'):
                         count_stroke.reset()
@@ -272,6 +282,7 @@ def main():
                     ok,image=cap.read()
                     now=time.monotonic()
                     if not ok:
+                        log.append({'error':'camera_read_failed','time':now})
                         break
                     lm_result,hand_result,hands,pose_ms,hand_ms=pose.process(cv2.cvtColor(image,cv2.COLOR_BGR2RGB),now)
                     motion_ms=(pose_ms,hand_ms)
@@ -368,9 +379,13 @@ def main():
                     image=cv2.flip(image,1)
                 now=time.monotonic()
                 budget.observe(now)
+                if now>=interaction_at and controller.state=='PERFORMING':
+                    log.append({'interaction_sample':{'tracked':tracking_ok,'held':session.held,'intent':intent_snapshot(controller.intent),
+                        'features':vars(features) if features is not None else None,'expression_blocked':blocked},'time':now,'epoch':planner.epoch})
+                    interaction_at=now+.2
                 if now>=telemetry_at:
                     log.append({'performance_sample':budget.telemetry(),'time':now,
-                        'state':controller.state,'audio_flags':audio.flags,'late_events':audio.scheduler.late,
+                        'state':controller.state,'held':session.held,'tracked':tracking_ok,'audio_flags':audio.flags,'late_events':audio.scheduler.late,
                         'callback_load':audio.callback_load,'callback_peak':audio.callback_peak})
                     telemetry_at=now+1.
                 if hold_action=='hold' and not gesture:
@@ -392,15 +407,17 @@ def main():
                         result=future.result()
                         if a.neural_live:
                             notes,stats=result
-                            log.append({'neural_inference':stats,'time':now,'sequence':pending_req.sequence})
                         else:notes=result
                         accepted=planner.complete(pending_req,notes)
+                        if a.neural_live:
+                            log.append({'neural_inference':stats,'time':now,'sequence':pending_req.sequence,'epoch':pending_req.epoch,
+                                'accepted':accepted,'completion_reason':planner.last_complete_reason})
                         model_status="model ready" if accepted else "model result discarded"
                     except Exception as exc:
                         planner.fail(pending_req)
                         retry_at=time.monotonic()+2.
                         model_status="MODEL GENERATION FAILED"
-                        log.append({"error":repr(exc)})
+                        log.append({"error":repr(exc),"time":now,"epoch":pending_req.epoch,"sequence":pending_req.sequence})
                         print(model_status,exc)
                     future=None
                     pending_req=None
@@ -461,10 +478,11 @@ def main():
                         performance_seed=a.seed if a.seed is not None else secrets.randbits(32)
                         fallback=Fallback(performance_seed,a.programs)
                         composer=Composer(performance_seed,a.programs,controller.intent.bpm)
-                        log.append({'composer':'neural-live' if a.neural_live else 'legacy' if a.legacy_composer else 'coherent','seed':performance_seed,'bpm':controller.intent.bpm,'tonal':composer.tonal()})
+                        trial_count=0
+                        log.append({'epoch':planner.epoch,'time':now,'composer':'neural-live' if a.neural_live else 'legacy' if a.legacy_composer else 'coherent','seed':performance_seed,'bpm':controller.intent.bpm,'tonal':composer.tonal()})
                     planner.advance(now,director)
                     lookahead=budget.lookahead(audio.schedule_lead()) if a.neural_live else min(.32,max(.24,audio.schedule_lead()+.12))
-                    if planner.due(now,lookahead):
+                    if not trial_finished and planner.due(now,lookahead):
                         if a.neural_live:
                             prior=planner.current
                             phrase=planner.take(now,controller.intent,lambda *_:(),director,lookahead=lookahead)
@@ -495,6 +513,7 @@ def main():
                                 phrase=replace(phrase,source='fallback',request=None)
                             director.key=composer.tonal()
                             phrase=replace(phrase,request=None)
+                        raw_metrics=musical_metrics(notes,phrase.seconds)
                         if not a.free_generated_timing:
                             notes=align_generated(notes,phrase)
                         played=plan_playing(notes,phrase.intent,patches,approximate=not a.neural_live)
@@ -508,10 +527,17 @@ def main():
                             audio.schedule(phrase.origin+n.start,n,item.style)
                         # Future context uses the actual scheduled notes after range fitting.
                         planner.current=replace(phrase,notes=tuple(x.note for x in played))
-                        log.append({"phrase":phrase.source,"origin":phrase.origin,"time":now,
+                        trial_count+=1
+                        log.append({"phrase":phrase.source,"sequence":phrase.request.sequence if phrase.request else None,
+                            "request_epoch":phrase.request.epoch if phrase.request else None,"planner_reason":planner.last_take_reason,
+                            "requested_intent":intent_snapshot(phrase.request.intent) if phrase.request else None,
+                            "intent_delta":intent_delta(phrase.request.intent,phrase.intent) if phrase.request else None,
+                            "raw_music":raw_metrics,"scheduled_music":musical_metrics(tuple(x.note for x in played),phrase.seconds),"origin":phrase.origin,"time":now,
                             "seconds":phrase.seconds,"epoch":planner.epoch,"lookahead":lookahead,"intent":vars(phrase.intent),"notes":len(played),
                             "articulations":dict(Counter(x.style for x in played)), "form":director.state,"tonal":director.tonal(),"theme_return":bool(theme or (phrase.request and phrase.request.theme))})
-                    if model is not None and future is None and time.monotonic()>=retry_at:
+                    if a.trial_windows and trial_count>=a.trial_windows+1:
+                        trial_finished=True
+                    if not trial_finished and model is not None and future is None and time.monotonic()>=retry_at:
                         # Do not launch work for a boundary already too close.
                         req=planner.request(controller.intent,forecast=a.neural_live,now=now) if not a.neural_live or planner.boundary-now>lookahead+.12 else None
                         if req is not None:
@@ -521,6 +547,7 @@ def main():
                             planner.pending=req
                             pending_req=req
                             if a.neural_live:
+                                log.append({'neural_request':{'intent':intent_snapshot(req.intent),'seconds':req.seconds,'target':req.target,'history_notes':len(req.history),'deadline':req.target-lookahead},'epoch':req.epoch,'sequence':req.sequence,'time':now})
                                 epoch=req.epoch
                                 future=worker.submit(generate_live,model,req,(performance_seed+req.sequence)%2**32,tuple(a.programs),req.target-lookahead,lambda epoch=epoch,target=req.target:planner.epoch!=epoch or planner.boundary is None or abs(planner.boundary-target)>.12,context_mode=a.context_mode,balance=a.role_balance,role_mix=a.role_mix,phrase_shape=a.phrase_shape,speculative=a.speculative_duration)
                             else:future=worker.submit(generate if a.legacy_composer else generate_ideas,model,req,(performance_seed+req.sequence)%2**32,tuple(a.programs))
@@ -559,8 +586,8 @@ def main():
                 cv2.imshow("movato / integrated live",display)
                 if camera_device: title(cv2,"movato / integrated live","movato / "+camera_device.label)
                 key=cv2.waitKey(1)&255
-                if key in (ord("q"),27):
-                    log.append({"audio_flags":audio.flags,"callback_peak":audio.callback_peak,"audio_peak":audio.synth.peak,"clipped_blocks":audio.synth.clipped_blocks,"articulation_switches":audio.synth.switches,"deferred_switches":audio.synth.deferred_switches,"late_events":audio.scheduler.late})
+                if key in (ord("q"),27) or (trial_finished and planner.boundary is not None and now>=planner.boundary-.01):
+                    log.append({"event":"session_end","trial_finished":trial_finished,"time":now,"audio_flags":audio.flags,"callback_peak":audio.callback_peak,"audio_peak":audio.synth.peak,"clipped_blocks":audio.synth.clipped_blocks,"articulation_switches":audio.synth.switches,"deferred_switches":audio.synth.deferred_switches,"late_events":audio.scheduler.late})
                     break
                 if key==ord("z"): a.debug_ui=not a.debug_ui
                 if key==ord("t") and controller.state=="STANDBY":
