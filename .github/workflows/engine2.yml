@@ -88,9 +88,11 @@ jobs:
       - run: python audition_neural.py --bars 4 --candidates 1 --lead-first --output auditions/neural-learned-lead
         env:
           OMP_NUM_THREADS: '2'
-      - run: python audition_neural.py --bars 6 --block-bars 2 --candidates 1 --directed --recall 1 --output auditions/neural-directed
+      - run: sudo apt-get update && sudo apt-get install -y fluidsynth fluid-soundfont-gm
+      - run: python audition_neural.py --bars 6 --block-bars 2 --candidates 1 --directed --recall 1 --soundfont /usr/share/sounds/sf2/FluidR3_GM.sf2 --stems --output auditions/neural-directed
         env:
           OMP_NUM_THREADS: '2'
+      - run: python verify_neural_audio.py auditions/neural-directed
       - run: python smoke_live.py
         env:
           OMP_NUM_THREADS: '2'

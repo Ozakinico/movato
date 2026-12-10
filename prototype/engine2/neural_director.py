@@ -24,7 +24,7 @@ class DirectorConfig:
 
 def history_for(notes,origin,length):
     cut=origin-length
-    return tuple(replace(n,start=max(n.start,cut)-cut,duration=n.end-max(n.start,cut))
+    return tuple(replace(n,start=max(n.start,cut)-cut,duration=min(n.end,origin)-max(n.start,cut))
         for n in notes if n.start<origin and n.end>cut)
 
 def slice_controls(notes,start,end):
@@ -112,7 +112,6 @@ def compose_directed(model,bars,bpm,meter,key,programs,intents,seed,config=Direc
         if theme and index-last_recall>=2 and nbar>=2 and carried<1e-8 and rng.random()<config.recall:
             recalled=tuple(replace(n,locked=True) for n in theme if n.end<=commit+1e-8)
             if recalled:last_recall=index
-        prefix=max((n.end for n in (*carry,*recalled)),default=0.)
         attempts=[]
         for trial in range(config.candidates):
             raw,elapsed=infer(span,origin,(programs[0],),(*carry,*recalled),p,seed+index*104729+trial*7919,'lead')
@@ -148,7 +147,7 @@ def compose_directed(model,bars,bpm,meter,key,programs,intents,seed,config=Direc
             stages.append(dict(programs=allowed,generated=len(raw),committed=len(clean),seconds=elapsed,**edits))
         committed=tuple(replace(n,start=n.start+origin,locked=False) for n in (*lead,*accompaniment))
         out.extend(committed);out.sort(key=lambda n:(n.start,n.program,n.pitch))
-        if not theme:theme=extract_theme([n for n in out if n.program==programs[0]],bar)
+        if not theme:theme=extract_theme([n for n in out if n.program==programs[0] and n.end<=origin+commit+1e-8],bar)
         trace.append(dict(start_measure=start_bar+1,bars=nbar,lead_candidates=[x[2] for x in attempts],chosen=choice,
             recalled_notes=len(recalled),carried_lead_notes=len(carry),lead_notes=len(lead),stages=stages,
             lookahead_seconds=span-commit))

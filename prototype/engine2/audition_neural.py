@@ -86,6 +86,7 @@ def main():
     p.add_argument('--offline',action='store_true')
     p.add_argument('--soundfont',type=Path)
     p.add_argument('--stems',action='store_true')
+    p.add_argument('--no-phrasing',action='store_true',help='keep model constant velocity in mixed export')
     p.add_argument('--output',type=Path,default=Path('auditions/neural'))
     a=p.parse_args()
     if not 2<=a.bars<=64 or not 43<=a.bpm<=210:p.error('bars 2–64; BPM 43–210')
@@ -100,9 +101,11 @@ def main():
     write_midi(raw_path.with_suffix('.mid'),raw,a.bpm)
     if a.soundfont:report['raw_audio']=render(raw_path.with_suffix('.mid'),raw_path.with_suffix('.wav'),a.soundfont)
     out.with_suffix('.json').write_text(json.dumps(report,indent=2),encoding='utf8')
-    # Exact written durations for learned notes: do not apply another gate.
-    # The unmixed quantized variant isolates the effect of the mix on identical notes.
-    for label,s in (('hybrid-unmixed',score),('hybrid',score),('baseline',base)):
+    # Preserve learned timing. The mixed version adds role-specific phrasing
+    # and channel mix; --no-phrasing isolates channel mix alone.
+    from neural_performance import shape_neural
+    performed=score if a.no_phrasing else shape_neural(score,report['energy_levels'])
+    for label,s in (('hybrid-unmixed',score),('hybrid',performed),('baseline',base)):
         path=out.with_name(out.name+'-'+label)
         save_score(path,s,a.soundfont,analysis=report['adaptation'] if label.startswith('hybrid') else report['baseline'],
                    mix=None if label=='hybrid-unmixed' else plan_mix(s,report['energy_levels']),

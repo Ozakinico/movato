@@ -110,3 +110,22 @@ class NeuralScoreTests(unittest.TestCase):
         p=role_priors((40,42,48,73,60))
         self.assertLess(p[42][1],p[40][1])
         self.assertGreater(p[42][2],p[60][2])
+
+    def test_polyphonic_lanes_share_instrument_fader(self):
+        from score_mix import instrument_groups
+        ns=(Event(0,1,64,40),Event(0,1,67,40),Event(0,1,48,42))
+        s,_=to_score(ns,2,120,Meter(),Key(),(40,42,48))
+        m=plan_mix(s)
+        groups=instrument_groups(s,m)
+        self.assertEqual(len(groups),2)
+        lead=groups[(40,'lead')]
+        self.assertEqual(m[lead[0].name],m[lead[1].name])
+    def test_generated_phrasing_keeps_timing_and_locks(self):
+        from neural_performance import shape_neural
+        ns=(Event(0,.5,64,40,locked=True),Event(.5,.5,67,40),Event(1,1,48,42))
+        s,_=to_score(ns,2,120,Meter(),Key(),(40,42,48))
+        b=shape_neural(s,(.2,.9))
+        for a,v in zip(s.voices,b.voices):
+            for x,y in zip(a.symbols,v.symbols):
+                self.assertEqual(replace(y,velocity=x.velocity),x)
+                if x.locked:self.assertEqual(x,y)

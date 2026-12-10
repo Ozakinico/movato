@@ -39,7 +39,7 @@ class DirectorTests(unittest.TestCase):
         n=Event(3.,2.,64,40)
         self.assertEqual(slice_controls((n,),4.,6.)[0].duration,1.)
         h=history_for((n,),4.,2.)[0]
-        self.assertEqual((h.start,h.duration),(1.,2.))
+        self.assertEqual((h.start,h.duration),(1.,1.))
         self.assertEqual(n.end,5.)
     def test_carry_is_not_retriggered(self):
         class Crossing:

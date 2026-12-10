@@ -31,15 +31,18 @@ def plan_mix(score,levels=()):
     role_defaults={'lead':(108,52,24),'bass':(91,67,16),'inner':(75,76,30),'counter':(82,87,24),'color':(67,92,34)}
     # Approximate patch sensitivity priors, not measured calibration.
     trims={40:0,41:1,42:1,43:2,46:5,48:-6,60:-8,61:-11,68:-4,73:2,81:-7,89:-7}
-    counts={}
+    instruments={}
     for v in score.voices:
-        r=role_for(v);counts[r]=counts.get(r,0)+1
+        r=role_for(v);instruments.setdefault(r,set()).add(v.program)
+    # One instrument retains one position and fader across all notation lanes.
+    # Polyphonic lanes are not distinct orchestral instruments.
     out={}
     for i,v in enumerate(score.voices):
         r=role_for(v);vol,pan,rev=role_defaults[r]
         # Several polyphonic lanes of the same role share its budget.
-        vol=round(vol/max(1,counts[r])**.24)+trims.get(v.program,0)
-        if r=='inner':pan=47 if i%2 else 79
+        vol=round(vol/max(1,len(instruments[r]))**.24)+trims.get(v.program,0)
+        if r=='inner':pan=47 if sorted(instruments[r]).index(v.program)%2==0 else 79
+        if r=='color':pan=(78,93,39,86)[sorted(instruments[r]).index(v.program)%4]
         if r=='lead':pan=55
         base,span={'lead':(91,27),'bass':(90,13),'inner':(80,22),'counter':(83,24),'color':(77,25)}[r]
         expression=tuple(round(base+span*x) for x in levels)
@@ -71,6 +74,8 @@ def active_rms(data,rate=44100):
 
 def balance_stems(stems,roles,rate=44100):
     if not stems:raise ValueError('no stems')
+    if set(stems)!=set(roles):raise ValueError('stem roles mismatch')
+    if any(x.ndim!=2 or x.shape[1]!=2 or not np.all(np.isfinite(x)) for x in stems.values()):raise ValueError('invalid stereo stem')
     targets={'lead':1.,'bass':.66,'inner':.50,'counter':.60,'color':.39}
     rms={n:active_rms(x,rate) for n,x in stems.items()}
     leads=[v for n,v in rms.items() if roles[n]=='lead' and v>1e-5]
@@ -99,22 +104,34 @@ def write_wav(path,data,rate):
         w.setnchannels(2);w.setsampwidth(2);w.setframerate(rate)
         w.writeframes(np.rint(np.clip(data,-1.,32767/32768)*32768).astype('<i2').tobytes())
 
+def instrument_groups(score,mix):
+    groups={}
+    for v in score.voices:
+        k=(v.program,mix[v.name].role)
+        groups.setdefault(k,[]).append(v)
+    return groups
+
 def render_stems(base,score,soundfont,mix,groove=None,*,expressive=True):
     from score_export import write_score_midi
     from export_take import render
     base=Path(base);folder=base.with_name(base.name+'-stems');folder.mkdir(parents=True,exist_ok=True)
     data={};roles={};rate=None;manifest={}
-    for i,v in enumerate(score.voices):
-        solo=replace(score,voices=(v,))
-        path=folder/f'{i+1:02d}-program{v.program}'
+    # Render the complete instrument, including polyphony, with its original
+    # fader and stereo location. Do not normalize each notation lane.
+    for i,((program,role),voices) in enumerate(instrument_groups(score,mix).items()):
+        name=f'{role}-{program}'
+        solo=replace(score,voices=tuple(voices))
+        path=folder/f'{i+1:02d}-{name}'
         midi=path.with_suffix('.mid');wav=path.with_suffix('.wav')
         write_score_midi(midi,solo,groove=groove,mix=mix,expressive=expressive)
         render(midi,wav,soundfont)
         x,r=read_wav(wav)
         if rate is not None and rate!=r:raise ValueError('stem sample rate mismatch')
-        rate=r;data[v.name]=x.astype(np.float32);roles[v.name]=mix[v.name].role
-        manifest[v.name]=dict(program=v.program,file=str(wav.name),role=roles[v.name])
+        rate=r;data[name]=x.astype(np.float32);roles[name]=role
+        manifest[name]=dict(program=program,file=str(wav.name),role=role,voices=[v.name for v in voices])
     balanced,report=balance_stems(data,roles,rate)
     write_wav(base.with_name(base.name+'-balanced.wav'),balanced,rate)
     report['stems']=manifest
+    report['sample_rate']=rate
+    report['seconds']=len(balanced)/rate
     return report
