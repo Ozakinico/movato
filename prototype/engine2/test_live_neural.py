@@ -108,3 +108,37 @@ class LiveNeuralTests(unittest.TestCase):
         self.assertEqual(r['phrase_shape'],2.)
         self.assertEqual(m.calls[-1]['role_mix'],.4)
         self.assertEqual(m.calls[-1]['phrase_shape'],2.)
+
+    def test_continuous_profile_crossing_preserves_small_not_large_changes(self):
+        for enabled in (False,True):
+            p=Planner(2,continuous_intent=enabled)
+            v=Intent(108,energy=.31);p.begin(10.)
+            req=p.request(v,forecast=True)
+            self.assertTrue(p.complete(req,(Event(0,.5,64,40),)))
+            phrase=p.take(9.9,replace(v,energy=.33),lambda *_:(),lookahead=.11)
+            self.assertEqual(phrase.source,'model' if enabled else 'fallback')
+            self.assertEqual(p.last_take_reason,'model' if enabled else 'profile')
+        p=Planner(2,continuous_intent=True);v=Intent(108,energy=.31);p.begin(10.)
+        req=p.request(v,forecast=True);p.complete(req,(Event(0,.5,64,40),))
+        phrase=p.take(9.9,replace(v,energy=.70),lambda *_:(),lookahead=.11)
+        self.assertEqual(phrase.source,'fallback')
+        self.assertEqual(p.last_take_reason,'profile')
+
+    def test_live_preset_applies_defaults_only_when_explicit(self):
+        import argparse
+        from live_preset import parse_live_args
+        def parser():
+            p=argparse.ArgumentParser()
+            p.add_argument('--preset',choices=('adaptive-shape-m2',))
+            p.add_argument('--device',default='cpu')
+            p.add_argument('--bpm',type=int,default=108)
+            p.add_argument('--drums',default='auto')
+            return p
+        a=parse_live_args(parser(),[])
+        self.assertEqual(a.device,'cpu')
+        b=parse_live_args(parser(),['--preset','adaptive-shape-m2','--bpm','144','--drums','manual'])
+        self.assertEqual((b.device,b.precision,b.mlx_cache,b.context_mode,b.role_balance,b.phrase_shape),
+                         ('mlx','float16','block','sketch',2.,2.))
+        self.assertEqual((b.bpm,b.drums),(144,'manual'))
+        self.assertTrue(b.neural_live)
+        self.assertFalse(b.speculative_duration)
