@@ -51,6 +51,16 @@ def summarize(rows):
     rtf=[r['rtf'] for _,r,_ in matched if 'rtf' in r] if modern else [x['rtf'] for x in inference if 'rtf' in x]
     worker=[r['worker_seconds']/q['neural_request']['seconds'] for _,r,q in matched
             if 'worker_seconds' in r and q['neural_request']['seconds']>0]
+    startup_keys={key(x,True) for x in startup if x.get('sequence') is not None}
+    first_origin=startup[0].get('origin') if startup else None
+    attempts=[]
+    for k,r in results.items():
+        q=requests.get(k)
+        if not q or k in startup_keys:continue
+        if first_origin is not None and q['neural_request'].get('target',math.inf)<=first_origin+.12:continue
+        attempts.append((r['neural_inference'],q['neural_request']))
+    all_rtf=[r['rtf'] for r,q in attempts if 'rtf' in r]
+    all_worker=[r['worker_seconds']/q['seconds'] for r,q in attempts if 'worker_seconds' in r and q['seconds']>0]
     count=len(phrases);ai=len(ai_rows)
     track=[bool(x.get('tracked')) for x in interactions]
     fields=('energy','register','density','flow','articulation','tension','presence','bpm')
@@ -82,6 +92,7 @@ def summarize(rows):
         startup_sources=[x['phrase'] for x in startup],sessions=starts,
         inference_windows=len(inference),matched_ai_windows=len(matched),
         median_rtf=median(rtf),p95_rtf=p95(rtf),worker_median_rtf=median(worker),worker_p95_rtf=p95(worker),
+        all_attempt_median_rtf=median(all_rtf),all_attempt_worker_median_rtf=median(all_worker),
         deadline_misses=sum(not x.get('deadline_met',False) for x in inference),
         min_matched_deadline_margin_seconds=min(margins) if margins else None,
         rejected_reasons=dict(Counter(x.get('planner_reason','unknown') for x in phrases if x['phrase']!='model')),
@@ -110,6 +121,7 @@ def summarize(rows):
     # Old logs cannot prove matching or completion; retain diagnostic values only.
     stats['target_met']=bool(common and modern and len(matched)==ai and len({key(x,True) for x in ai_rows})==ai
         and len(worker)==ai and len(rtf)==ai and stats['worker_median_rtf']<=.3
+        and len(all_rtf)>=ai and len(all_worker)>=ai and stats['all_attempt_median_rtf']<=.3 and stats['all_attempt_worker_median_rtf']<=.3
         and all(r.get('deadline_met') for _,r,_ in matched)
         and not errors and starts==1 and not interruptions and stats['trial_finished']
         and bool(track) and any(track) and bool(stats['motion_feature_samples']))
