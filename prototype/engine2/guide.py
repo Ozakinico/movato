@@ -103,3 +103,68 @@ def panel(cv,image,controller,planner,now,held,drums,last_hit,status,debug=False
     if debug:
         for i,line in enumerate(details):text(line,15,183+i*19,.40,muted)
     return np.vstack((image,ui))
+
+
+def performance_panel(cv,image,controller,planner,now,held,*,tracked,usable,arms,model_status,model_ready,
+                      trial=None,debug=False,details=(),guided=False,manual=False):
+    """Performer-facing HUD. Show measured control state, not invented feedback.
+    Debug overlay remains available independently. No camera-image persistence."""
+    import numpy as np
+    h,w=image.shape[:2]
+    factor=min(1.,960/w,540/h)
+    if factor<1:image=cv.resize(image,(round(w*factor),round(h*factor)),interpolation=cv.INTER_AREA)
+    # A minimum layout width keeps labels legible even on a portrait input.
+    w=max(640,image.shape[1])
+    if image.shape[1]<w:
+        pad=np.full((image.shape[0],w,3),(20,22,25),dtype=np.uint8)
+        x=(w-image.shape[1])//2;pad[:,x:x+image.shape[1]]=image;image=pad
+    height=208+(len(details)*19 if debug else 0)
+    ui=np.full((height,w,3),(24,25,28),dtype=np.uint8)
+    white=(238,240,242);muted=(165,173,184);mint=(120,222,169);warn=(105,184,250);dim=(64,69,78)
+    def label(s,x,y,scale=.46,color=white,thick=1):
+        # Fit all text to the available line width; never overlap a neighboring label.
+        while cv.getTextSize(s,cv.FONT_HERSHEY_SIMPLEX,scale,thick)[0][0]>w-x-12 and scale>.32:scale-=.025
+        cv.putText(ui,s,(x,y),cv.FONT_HERSHEY_SIMPLEX,scale,color,thick,cv.LINE_AA)
+    state='FERMATA' if held else controller.state
+    phrase=planner.active_at(now)
+    if phrase is not None and not phrase.origin<=now<phrase.origin+phrase.seconds:phrase=None
+    source=phrase.source.upper() if phrase else 'WAITING'
+    label('MOVATO',18,27,.63,white,2)
+    label(f'{controller.intent.bpm} BPM   /   {state}',154,27,.56,white)
+    label(f'{source}   |   AI {planner.model_phrases}',18,49,.44,mint if source=='MODEL' else muted)
+    beat,phase=beat_indicator(phrase,now)
+    for i in range(4):
+        x=w-136+i*31
+        cv.circle(ui,(x,24),8,mint if beat==i and not held else dim,-1,cv.LINE_AA)
+    if state=='STANDBY':
+        message=('Model loading - wait before starting' if not model_ready else
+                 'Step into frame. Press Enter to start' if guided or manual else
+                 'Press Enter or raise both hands to start')
+    elif state=='PERFORMING':
+        message=trial[1] if trial else 'Move freely to shape the music'
+    elif held:message='Music held - V to resume'
+    elif state in ('ARMED','COUNT_IN'):message='Count in with four right-hand beats'
+    elif state=='SCHEDULED':message='Ready - music starts on the next beat'
+    elif state=='ENDING':message='Prepare ending - E cancels'
+    else:message='Let the sound decay'
+    label(message,18,76,.62,white,2)
+    tracking=('KEYBOARD' if arms is None else 'EXPRESSION ACTIVE' if usable else
+              'TRACKING / WARMING UP' if tracked else 'SHOW SHOULDERS AND HANDS')
+    label(tracking,18,99,.44,mint if usable else warn)
+    if arms is not None:label(f'{arms}/2 arms   |   {model_status}',w//2,99,.42,muted)
+    if trial:label(f'Trial {trial[0]}',w-118,49,.42,muted)
+    axes=(('DYNAMICS',controller.intent.energy),('REGISTER',controller.intent.register),
+          ('DENSITY',controller.intent.density),('ARTICULATION',controller.intent.articulation))
+    cell=(w-36)//4
+    for i,(name,value) in enumerate(axes):
+        x=18+i*cell
+        label(name,x,128,.39,muted)
+        cv.rectangle(ui,(x,137),(x+cell-13,144),dim,-1)
+        width=round((cell-13)*max(0.,min(1.,value)))
+        if width:cv.rectangle(ui,(x,137),(x+width,144),mint if usable else muted,-1)
+    label('Enter start   /   Q quit   /   Z details' if guided else
+          'Enter start   /   V hold   /   E ending   /   X release   /   Q quit   /   Z details',18,179,.43,muted)
+    label('Fixed trial: transport gestures disabled' if guided else 'Keyboard transport' if manual else 'Gesture and keyboard transport',18,197,.39,muted)
+    if debug:
+        for i,line in enumerate(details):label(line,18,218+i*19,.40,muted)
+    return np.vstack((image,ui))
