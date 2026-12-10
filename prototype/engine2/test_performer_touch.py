@@ -120,3 +120,25 @@ class PerformerTests(unittest.TestCase):
         self.assertGreater(b.request_lead(2.22,.30,floor=.25,warmup=3,min_seconds=.55),2.22)
         b.observe_inference(.1,2.22,False)
         self.assertIsNone(b.request_lead(2.22,.30,floor=.25,warmup=3,min_seconds=.55))
+
+    def test_one_bar_forecast_retains_adjacent_committed_context(self):
+        from live_plan import Phrase
+        p=Planner(1,performer_touch=True)
+        v=Intent(bpm=120)
+        p.begin(14.)
+        p.history=(Event(.2,.4,60,40,80),)
+        p.history_origin=10.;p.history_seconds=2.
+        p.current=Phrase('model',12.,2.,v,(Event(.3,.4,64,40,80),))
+        req=p.request(v,forecast=True,now=13.)
+        self.assertEqual(req.history_seconds,4.)
+        self.assertEqual([n.pitch for n in req.history],[60,64])
+        self.assertAlmostEqual(req.history[1].start,2.3)
+
+    def test_motif_fitting_preserves_whole_contour(self):
+        from live_music import fit_live_theme
+        theme=(Event(0,.4,60,40,80),Event(.5,.4,64,40,80),Event(1.,.8,67,40,80))
+        fitted=fit_live_theme(theme,2.,120)
+        self.assertEqual([n.pitch for n in fitted],[60,64,67])
+        self.assertLessEqual(max(n.end for n in fitted),1.3+1e-8)
+        self.assertAlmostEqual(fitted[1].start/fitted[2].start,.5)
+        self.assertEqual(fit_live_theme(theme,4.,120),theme)
