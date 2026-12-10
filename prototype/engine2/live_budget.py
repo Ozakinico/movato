@@ -36,15 +36,16 @@ class LiveBudget:
             return
         self.inference.append((worker_seconds,worker_seconds/phrase_seconds))
 
-    def request_lead(self,phrase_seconds,lookahead,*,floor=.65):
+    def request_lead(self,phrase_seconds,lookahead,*,floor=.65,warmup=8,min_seconds=1.):
         """Conservative late binding after measured warmup. Never relax deadlines.
         A failed generation clears the estimate and restores eager submission.
         None means submit eagerly; estimates are valid only in this session."""
         if not .25<=floor<=1.:raise ValueError('invalid reserve floor')
-        if len(self.inference)<8:return None
+        if not 1<=warmup<=24 or not .35<=min_seconds<=2.:raise ValueError('invalid responsive reserve')
+        if len(self.inference)<warmup:return None
         ratios=sorted(x[1] for x in self.inference)
         p95=ratios[math.ceil(.95*len(ratios))-1]
-        reserve=max(1.,floor*phrase_seconds,1.5*p95*phrase_seconds,
+        reserve=max(min_seconds,floor*phrase_seconds,1.5*p95*phrase_seconds,
                     1.1*max(x[0] for x in self.inference))
         return lookahead+reserve+.12
 
