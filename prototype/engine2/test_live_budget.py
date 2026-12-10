@@ -98,3 +98,29 @@ class LiveBudgetTests(unittest.TestCase):
             summarize({'format':'movato-dispatch-v1','notes':[],'controls':[]})
         with self.assertRaisesRegex(ValueError,'JSON array'):
             summarize(['invalid'])
+
+    def test_expressive_reserve_floor_keeps_observed_worst_case(self):
+        b=LiveBudget()
+        for _ in range(8):b.observe_inference(.4,4.,True)
+        self.assertLess(b.request_lead(4.,.32,floor=.35),b.request_lead(4.,.32))
+        self.assertGreaterEqual(b.request_lead(4.,.32,floor=.35),.32+1.4+.12)
+        b.observe_inference(3.,4.,True)
+        self.assertGreater(b.request_lead(4.,.32,floor=.35),4.)
+        b.observe_inference(.1,4.,False)
+        self.assertIsNone(b.request_lead(4.,.32,floor=.35))
+
+    def test_callback_diagnostics_do_not_hide_overrun(self):
+        from live_audio import LiveAudio
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        a=LiveAudio.__new__(LiveAudio)
+        a.rate=48000;a.flags=0;a.callback_load=0.;a.callback_peak=0.
+        a.callback_count=0;a.callback_overruns=0;a.callback_worst=None
+        a.synth=None;a.scheduler=SimpleNamespace(block=lambda *args:None)
+        with patch('live_audio.time.perf_counter',side_effect=[0.,.03,.04,.041]):
+            a.callback(None,1024,SimpleNamespace(outputBufferDacTime=0),False)
+            a.callback(None,1024,SimpleNamespace(outputBufferDacTime=0),False)
+        self.assertEqual(a.callback_diagnostics()['callback_overruns'],1)
+        self.assertEqual(a.callback_diagnostics()['callback_count'],2)
+        self.assertAlmostEqual(a.callback_diagnostics()['callback_worst']['seconds'],.03)
+        self.assertGreater(a.callback_peak,1.)
