@@ -179,6 +179,7 @@ def main():
     if (a.thematic_live or a.expressive_render) and not a.neural_live:p.error('expressive neural options require neural live')
     if a.responsive_requests and not a.neural_live:p.error('--responsive-requests requires neural live')
     if a.guided_trial and (a.keyboard or a.trial_windows<8):p.error('--guided-trial requires a camera and at least 8 trial windows')
+    if a.guided_trial and a.basic_expression:p.error('--guided-trial uses the motion expression mapping')
     if a.guided_trial and a.tempo_mode!='fixed':p.error('--guided-trial requires fixed tempo')
     if a.speculative_duration and (a.device!='mlx' or a.mlx_cache!='block'):p.error('speculation requires MLX block cache')
     if not 0<=a.role_mix<=1 or not 0<=a.phrase_shape<=4:p.error('invalid adaptive guide')
@@ -500,7 +501,7 @@ def main():
                 # Right-hand count has precedence when both downstrokes are seen together.
                 if controller.state=="ARMED" and any(h=="right" for h,_ in hits):
                     hits=[item for item in hits if item[0]=="right"]
-                if not gesture and controller.state not in ("ENDING","RELEASING"):
+                if not gesture and controller.state not in ("ENDING","RELEASING") and (not a.manual_transport or controller.state=='PERFORMING'):
                     for hand,strength in hits:
                         hit(hand,strength)
                 # Schedule once the fourth tap commits the cue. A subsequent brief
@@ -577,7 +578,7 @@ def main():
                             task=trial_task(trial_count-1,a.trial_windows)
                             if task!=trial_cue:
                                 trial_cue=task
-                                log.append({'trial_task':task[0],'prompt':task[1],'time':now,'window':trial_count-1,'epoch':planner.epoch})
+                                log.append({'trial_task':task[0],'prompt':task[1],'time':now,'scheduled_origin':phrase.origin,'window':trial_count-1,'epoch':planner.epoch})
                         log.append({"phrase":phrase.source,"trial_task":trial_cue[0] if trial_cue else None,"sequence":phrase.request.sequence if phrase.request else None,
                             "request_epoch":phrase.request.epoch if phrase.request else None,"planner_reason":planner.last_take_reason,
                             "requested_intent":intent_snapshot(phrase.request.intent) if phrase.request else None,
@@ -600,7 +601,7 @@ def main():
                             planner.pending=req
                             pending_req=req
                             if a.neural_live:
-                                log.append({'neural_request':{'intent':intent_snapshot(req.intent),'seconds':req.seconds,'target':req.target,'history_notes':len(req.history),'deadline':req.target-lookahead,'planned_request_lead':request_lead},'epoch':req.epoch,'sequence':req.sequence,'time':now})
+                                log.append({'neural_request':{'intent':intent_snapshot(req.intent),'seconds':req.seconds,'target':req.target,'history_notes':len(req.history),'deadline':req.target-lookahead,'planned_request_lead':request_lead,'observed_trial_task':trial_cue[0] if trial_cue else None},'epoch':req.epoch,'sequence':req.sequence,'time':now})
                                 epoch=req.epoch
                                 future=worker.submit(generate_live,model,req,(performance_seed+req.sequence)%2**32,tuple(a.programs),req.target-lookahead,lambda epoch=epoch,target=req.target:planner.epoch!=epoch or planner.boundary is None or abs(planner.boundary-target)>.12,context_mode=a.context_mode,balance=a.role_balance,role_mix=a.role_mix,phrase_shape=a.phrase_shape,speculative=a.speculative_duration)
                             else:future=worker.submit(generate if a.legacy_composer else generate_ideas,model,req,(performance_seed+req.sequence)%2**32,tuple(a.programs))
@@ -676,7 +677,7 @@ def main():
                     else: session.prepare(time.monotonic())
                 if not a.guided_trial and key==ord("x"):
                     session.cutoff(time.monotonic())
-                if key==ord("r"):
+                if not a.guided_trial and key==ord("r"):
                     trial_count=0
                     trial_finished=False
                     trial_cue=None
@@ -699,7 +700,7 @@ def main():
                     controller.set_mode("auto" if controller.mode=="melody" else "melody")
                 if a.keyboard and key in (ord("["),ord("]")):
                     melody_position=clamp(melody_position+(1 if key==ord("]") else -1)/max(1,melody_range[1]-melody_range[0]))
-                if not a.guided_trial and key==ord('a') and controller.state=='STANDBY' and not calibration.active:
+                if not (a.guided_trial or a.manual_transport) and key==ord('a') and controller.state=='STANDBY' and not calibration.active:
                     session.rearm_block=False
                     controller.arm(time.monotonic())
                 if key in (10,13) and not calibration.active:
@@ -707,7 +708,7 @@ def main():
                     if (not (a.preset or a.guided_trial) or model is not None) and controller.start_preset(now):
                         session.rearm_block=False
                         log.append({'start':'preset','bpm':controller.intent.bpm,'time':now})
-                if not a.guided_trial and key==32 and not calibration.active and (a.keyboard or controller.state in ('STANDBY','ARMED','COUNT_IN')):
+                if not (a.guided_trial or a.manual_transport) and key==32 and not calibration.active and (a.keyboard or controller.state in ('STANDBY','ARMED','COUNT_IN')):
                     now=time.monotonic()
                     if controller.state=='STANDBY':
                         session.rearm_block=False
@@ -716,23 +717,23 @@ def main():
                 if a.keyboard:
                     now=time.monotonic()
                     controller.tick(now)
-                    if key==ord("s"):
+                    if key==ord("s") and (not a.manual_transport or controller.state=='PERFORMING'):
                         hit("left",.8)
                     if key in (ord("1"),ord("2"),ord("3")):
                         controller.intent=replace(controller.intent,energy={ord("1"):.15,ord("2"):.5,ord("3"):.9}[key])
                 # These independent debug controls are also available with a camera.
                 v=controller.intent
-                if key in (ord("h"),ord("j")):
+                if not a.guided_trial and key in (ord("h"),ord("j")):
                     controller.intent=replace(v,register=clamp(v.register+(.1 if key==ord("h") else -.1)))
-                if key in (ord("u"),ord("i")):
+                if not a.guided_trial and key in (ord("u"),ord("i")):
                     controller.intent=replace(v,tension=clamp(v.tension+(.1 if key==ord("u") else -.1)))
-                if key in (ord("o"),ord("p")):
+                if not a.guided_trial and key in (ord("o"),ord("p")):
                     controller.intent=replace(v,articulation=clamp(v.articulation+(.1 if key==ord("o") else -.1)))
-                if key==ord("g"):
+                if not a.guided_trial and key==ord("g"):
                     controller.intent=replace(v,swing=.15 if v.swing==0 else 0.)
-                if key in (ord('d'),ord('f')):
+                if not a.guided_trial and key in (ord('d'),ord('f')):
                     controller.intent=replace(v,density=clamp(v.density+(.1 if key==ord('d') else -.1)))
-                if key in (ord('b'),ord('n')):
+                if not a.guided_trial and key in (ord('b'),ord('n')):
                     controller.intent=replace(v,flow=clamp(v.flow+(.1 if key==ord('b') else -.1)))
                 if not a.guided_trial and key in (ord("+"),ord("="),ord("-")) and (controller.state=="STANDBY" or controller.tempo_dynamic):
                     controller.intent=replace(v,bpm=round(clamp(v.bpm+(4 if key!=ord("-") else -4),43.,210.)))
