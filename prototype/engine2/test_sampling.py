@@ -147,3 +147,31 @@ class SamplingTests(unittest.TestCase):
                     b=slow.logits(ids)[p.rows[slot]]
                     self.assertTrue(torch.isfinite(a).all())
                     if bits==0:self.assertTrue(torch.allclose(a,b,atol=2e-4,rtol=1e-3))
+
+    def test_mlx_block_cache_matches_concat_across_growth_and_reset(self):
+        import sys
+        from pathlib import Path
+        sys.path.insert(0,str(Path(__file__).parent/"vendor"))
+        try:import mlx.core as mx
+        except ImportError:self.skipTest("optional MLX unavailable")
+        from transformers import GPT2Config,GPT2LMHeadModel
+        from mlx_decoder import MLXDecoder
+        from anticipation.sample import CachedDecoder
+        config=GPT2Config(vocab_size=128,n_positions=24,n_embd=32,n_layer=2,n_head=4,
+                          activation_function="gelu_new",scale_attn_by_inverse_layer_idx=True)
+        config._attn_implementation="eager"
+        model=GPT2LMHeadModel(config).eval()
+        a=MLXDecoder(model,cache_mode="concat")
+        b=MLXDecoder(model,cache_mode="block")
+        b.cache_step=4
+        da,db,ref=CachedDecoder(a),CachedDecoder(b),CachedDecoder(model)
+        ids=[1,2,3]
+        with torch.inference_mode():
+            for suffix in ([4],[5],[6,7,8,9],[10],[11,12],[13]):
+                ids+=suffix
+                x,y,z=da.logits(ids),db.logits(ids),ref.logits(ids)
+                self.assertTrue(torch.allclose(x,y,atol=2e-4,rtol=1e-3))
+                self.assertTrue(torch.allclose(y,z,atol=2e-4,rtol=1e-3))
+            ids=[7,8,9,10,11]
+            self.assertTrue(torch.allclose(da.logits(ids),db.logits(ids),atol=2e-4,rtol=1e-3))
+            self.assertEqual(db.past[0],len(ids))
