@@ -473,12 +473,17 @@ def main():
                 # Schedule once the fourth tap commits the cue. A subsequent brief
                 # tracking dropout does not cancel the explicit start.
                 if controller.state in ("SCHEDULED","PERFORMING"):
+                    if a.preset and model is None and planner.boundary is None:
+                        # Do not schedule a test performance against an unloaded model.
+                        controller.reset()
+                        continue
                     if planner.boundary is None:
                         planner.begin(controller.deadline)
                         performance_seed=a.seed if a.seed is not None else secrets.randbits(32)
                         fallback=Fallback(performance_seed,a.programs)
                         composer=Composer(performance_seed,a.programs,controller.intent.bpm)
                         trial_count=0
+                        trial_finished=False
                         log.append({'epoch':planner.epoch,'time':now,'composer':'neural-live' if a.neural_live else 'legacy' if a.legacy_composer else 'coherent','seed':performance_seed,'bpm':controller.intent.bpm,'tonal':composer.tonal()})
                     planner.advance(now,director)
                     lookahead=budget.lookahead(audio.schedule_lead()) if a.neural_live else min(.32,max(.24,audio.schedule_lead()+.12))
@@ -557,6 +562,7 @@ def main():
                         values=expression.update(now,controller.intent)
                         if values is not None:
                             audio.expression(values,exclude=(a.direct_program,))
+                            log.append({'expression_command':{'cc1':values[0],'cc11':values[1]},'time':now,'epoch':planner.epoch})
                 elif planner.boundary is not None and controller.state not in ("ENDING","RELEASING"):
                     session.reset()
                 v=controller.intent
@@ -586,7 +592,7 @@ def main():
                 cv2.imshow("movato / integrated live",display)
                 if camera_device: title(cv2,"movato / integrated live","movato / "+camera_device.label)
                 key=cv2.waitKey(1)&255
-                if key in (ord("q"),27) or (trial_finished and planner.boundary is not None and now>=planner.boundary-.01):
+                if key in (ord("q"),27) or (trial_finished and not session.held and planner.boundary is not None and now>=planner.boundary+max(.05,audio.schedule_lead())):
                     log.append({"event":"session_end","trial_finished":trial_finished,"time":now,"audio_flags":audio.flags,"callback_peak":audio.callback_peak,"audio_peak":audio.synth.peak,"clipped_blocks":audio.synth.clipped_blocks,"articulation_switches":audio.synth.switches,"deferred_switches":audio.synth.deferred_switches,"late_events":audio.scheduler.late})
                     break
                 if key==ord("z"): a.debug_ui=not a.debug_ui
@@ -611,6 +617,9 @@ def main():
                 if key==ord("x"):
                     session.cutoff(time.monotonic())
                 if key==ord("r"):
+                    trial_count=0
+                    trial_finished=False
+                    log.append({'event':'reset','time':now,'epoch':planner.epoch})
                     direct_hold_until=hold_until=-1.
                     session.reset()
                     last_drum=None
@@ -633,7 +642,7 @@ def main():
                     controller.arm(time.monotonic())
                 if key in (10,13) and not calibration.active:
                     now=time.monotonic()
-                    if controller.start_preset(now):
+                    if (not a.preset or model is not None) and controller.start_preset(now):
                         session.rearm_block=False
                         log.append({'start':'preset','bpm':controller.intent.bpm,'time':now})
                 if key==32 and not calibration.active and (a.keyboard or controller.state in ('STANDBY','ARMED','COUNT_IN')):
