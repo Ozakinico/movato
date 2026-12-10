@@ -51,3 +51,10 @@ class LiveBudgetTests(unittest.TestCase):
         self.assertEqual(m['notes'],2)
         self.assertEqual(m['programs'],{'40':1,'42':1})
         self.assertEqual(m['short_note_fraction'],.5)
+
+    def test_guided_task_progression(self):
+        from live_preset import trial_task,TRIAL_TASKS
+        self.assertEqual(trial_task(0,100)[0],'startup')
+        self.assertEqual(trial_task(1,100),TRIAL_TASKS[0])
+        self.assertEqual(trial_task(100,100),TRIAL_TASKS[-1])
+        self.assertEqual([trial_task(i,8) for i in range(1,9)],list(TRIAL_TASKS))
