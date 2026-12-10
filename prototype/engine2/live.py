@@ -27,7 +27,7 @@ from recording import Recorder,validate_output_paths
 from calibration import Calibration,conduct_gate
 from harmony_plan import plan_harmony
 from rhythm import next_slot,align_generated,accompaniment
-from guide import draw_targets,panel
+from guide import draw_targets,panel,performance_panel
 from startup import CountStroke,ready_pose,count_point
 from coherent import Composer
 from live_preset import parse_live_args,intent_snapshot,intent_delta,musical_metrics,trial_task
@@ -117,6 +117,8 @@ def main():
     p.add_argument('--thematic-live',action=argparse.BooleanOptionalAction,default=False)
     p.add_argument('--responsive-floor',type=float,default=.65)
     p.add_argument('--responsive-requests',action=argparse.BooleanOptionalAction,default=False,help='experimental: delay submission using measured inference margin')
+    p.add_argument('--performance-ui',action=argparse.BooleanOptionalAction,default=False,help='performer-facing status and intent dashboard')
+    p.add_argument('--manual-transport',action='store_true',help='keyboard start/end/hold; gestures still shape musical expression')
     p.add_argument('--guided-trial',action='store_true',help='show movement tasks during a bounded camera trial')
     p.add_argument('--trial-windows',type=int,default=0,help='auto finish after this many sustained scheduled phrases')
     p.add_argument("--soundfont",type=Path)
@@ -272,7 +274,7 @@ def main():
             from models import Anticipatory
             loading=worker.submit(Anticipatory,a.device,None,a.offline,a.ai_threads,a.precision,a.bits,mlx_cache=a.mlx_cache,mlx_fused=a.mlx_fused,mlx_quant_scope=a.mlx_quant_scope)
         with LiveAudio(a.soundfont,audio_programs,a.rate,a.block,quality=a.quality,patches=patches,sfizz_lib=a.sfizz_lib,max_sfz=a.max_sfz,recorder=recorder,preload_sf2=a.preload_sf2,role_seating=a.role_seating) as audio:
-            log.append({"event":"configuration","schema":2,"preset":a.preset,"continuous_intent":a.continuous_intent,"free_generated_timing":a.free_generated_timing,"keyboard":a.keyboard,"bars":a.bars,"bpm":a.bpm,"ensemble":a.ensemble,"programs":list(a.programs),"trial_windows":a.trial_windows,"guided_trial":a.guided_trial,"responsive_requests":a.responsive_requests,"responsive_floor":a.responsive_floor,"independent_expression":a.independent_expression,"preload_sf2":a.preload_sf2,"role_seating":a.role_seating,"expressive_render":a.expressive_render,"thematic_live":a.thematic_live,"audio_block":a.block,"audio_rate":a.rate,"device":a.device,"precision":a.precision,"mlx_cache":a.mlx_cache,"mlx_fused":a.mlx_fused,"mlx_quant_scope":a.mlx_quant_scope,"context_mode":a.context_mode,"role_balance":a.role_balance,"role_mix":a.role_mix,"phrase_shape":a.phrase_shape,"speculative":a.speculative_duration,"bits":a.bits,"camera":a.camera,"camera_name":camera_device.name if camera_device else None,"camera_backend":camera_device.backend if camera_device else None,"motion":a.motion,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"tempo_mode":a.tempo_mode,"drums":a.drums,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
+            log.append({"event":"configuration","schema":2,"preset":a.preset,"continuous_intent":a.continuous_intent,"free_generated_timing":a.free_generated_timing,"keyboard":a.keyboard,"bars":a.bars,"bpm":a.bpm,"ensemble":a.ensemble,"programs":list(a.programs),"trial_windows":a.trial_windows,"guided_trial":a.guided_trial,"performance_ui":a.performance_ui,"manual_transport":a.manual_transport,"responsive_requests":a.responsive_requests,"responsive_floor":a.responsive_floor,"independent_expression":a.independent_expression,"preload_sf2":a.preload_sf2,"role_seating":a.role_seating,"expressive_render":a.expressive_render,"thematic_live":a.thematic_live,"audio_block":a.block,"audio_rate":a.rate,"device":a.device,"precision":a.precision,"mlx_cache":a.mlx_cache,"mlx_fused":a.mlx_fused,"mlx_quant_scope":a.mlx_quant_scope,"context_mode":a.context_mode,"role_balance":a.role_balance,"role_mix":a.role_mix,"phrase_shape":a.phrase_shape,"speculative":a.speculative_duration,"bits":a.bits,"camera":a.camera,"camera_name":camera_device.name if camera_device else None,"camera_backend":camera_device.backend if camera_device else None,"motion":a.motion,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"tempo_mode":a.tempo_mode,"drums":a.drums,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
             session=Session(controller,planner,director,expression,ending,audio,patches,log.append)
             while True:
                 hits=[]
@@ -351,11 +353,11 @@ def main():
                             spread=clamp((abs(lm[15].x-lm[16].x)/scale-.8)/2.5)
                             height=clamp(.5+(sy-(lm[15].y+lm[16].y)/2)/scale*.45)
                         both=both_wrists and len(hands)==2
-                        if not a.guided_trial and controller.state in ("PERFORMING","ENDING"):
+                        if not (a.guided_trial or a.manual_transport) and controller.state in ("PERFORMING","ENDING"):
                             gesture=ending.update(now,both,abs(lm[15].x-lm[16].x)/scale,
                                 hands["left"].openness if both else 0.,hands["right"].openness if both else 0.,
                                 level=all(abs(lm[i].y-sy)<1.1*scale for i in (15,16)))
-                        if not a.guided_trial and a.gesture_fermata and controller.state=='PERFORMING' and both and not gesture:
+                        if not (a.guided_trial or a.manual_transport) and a.gesture_fermata and controller.state=='PERFORMING' and both and not gesture:
                             hold_action=fermata.update(now,hands['left'].pinch,hands['right'].openness,
                                 level=abs(motion_sample.left[1])<.8)
                             if fermata.active or fermata.since is not None:
@@ -377,7 +379,7 @@ def main():
                         if not a.independent_expression:
                             motion_reader.reset()
                             follower.reset()
-                    if not a.guided_trial and not tracked and controller.state in ("PERFORMING","ENDING"):
+                    if not (a.guided_trial or a.manual_transport) and not tracked and controller.state in ("PERFORMING","ENDING"):
                         gesture=ending.update(now,False,0.,0.,0.)
                     if calibration.active:
                         result=calibration.update(now,motion_sample)
@@ -396,7 +398,7 @@ def main():
                     elif session.rearm_block and tracked and motion_sample.left is not None and motion_sample.right is not None and not ready:
                         session.rearm_block=False
                     if controller.state not in ("ENDING","RELEASING"):
-                        controller.update(now,tracked,ready and not session.rearm_block and not a.guided_trial,
+                        controller.update(now,tracked,ready and not session.rearm_block and not (a.guided_trial or a.manual_transport),
                             spread if a.basic_expression else None,height if a.basic_expression else None,gate)
                         if not a.basic_expression and controller.state=='PERFORMING':
                             # Keep observing smooth trajectories through regular conducting.
@@ -631,14 +633,21 @@ def main():
                     "Raise hands; 4 right taps | C roles | R reset | Q quit"]
                 input_role=('melody' if controller.mode=='melody' or (controller.mode=='auto' and auto_melody) else
                     'conduct' if controller.mode=='conduct' or (controller.mode=='auto' and controller.tempo_dynamic and controller.conducting) else 'drums')
-                if not a.keyboard and not a.guided_trial:
+                if not a.keyboard and not (a.guided_trial or a.manual_transport):
                     draw_targets(cv2,image,lm,controller.state,tuple(h for h,t in hit_flash.items() if now-t<.18),input_role,a.drums,count_stroke)
                 status=f"{'TRACKED' if tracking_ok else 'CHECK CAMERA / HANDS'} | {model_status} | AI phrases {planner.model_phrases}"
                 if a.trial_windows and trial_count:
                     status=f"Trial {min(a.trial_windows,max(0,trial_count-1))}/{a.trial_windows} | "+(trial_cue[1] if trial_cue else model_status)
                     lines.append(status)
-                display=panel(cv2,image,controller,planner,now,session.held,a.drums,last_drum,
-                    status,a.debug_ui,lines,input_role,session.rearm_block,count_stroke,guided=a.guided_trial)
+                if a.performance_ui:
+                    trial=(f"{min(a.trial_windows,max(0,trial_count-1))}/{a.trial_windows}",trial_cue[1] if trial_cue else 'Free performance') if a.trial_windows and trial_count else None
+                    display=performance_panel(cv2,image,controller,planner,now,session.held,tracked=tracking_ok,
+                        usable=features is not None and not blocked,arms=None if a.keyboard else sum(p is not None for p in (expression_sample.left,expression_sample.right)) if expression_sample else 0,
+                        model_status=model_status,model_ready=model is not None or a.fallback_only,trial=trial,
+                        debug=a.debug_ui,details=lines,guided=a.guided_trial,manual=a.manual_transport)
+                else:
+                    display=panel(cv2,image,controller,planner,now,session.held,a.drums,last_drum,
+                        status,a.debug_ui,lines,input_role,session.rearm_block,count_stroke,guided=a.guided_trial)
                 cv2.imshow("movato / integrated live",display)
                 if camera_device: title(cv2,"movato / integrated live","movato / "+camera_device.label)
                 key=cv2.waitKey(1)&255
