@@ -8,7 +8,7 @@ from collections import OrderedDict
 
 class MLXDecoder:
     device="cpu"
-    def __init__(self, model, precision="float32", bits=0):
+    def __init__(self, model, precision="float32", bits=0, cache_mode="concat"):
         import mlx.core as mx
         import mlx.nn as nn
         import numpy as np
@@ -22,6 +22,9 @@ class MLXDecoder:
             raise ValueError("MLX precision or quantization unsupported")
         self.dtype=getattr(mx,precision)
         self.bits=bits
+        if cache_mode not in ('concat','block'):raise ValueError('invalid MLX cache mode')
+        self.cache_mode=cache_mode
+        self.cache_step=128
         self.heads=c.n_head
         self.width=c.n_embd
         self.dim=self.width//self.heads
@@ -75,10 +78,34 @@ class MLXDecoder:
         self.head_cache.move_to_end(key)
         return self.head_cache[key]
 
+    def _append_kv(self,previous,k,v,offset):
+        """Return allocated buffers and the valid prefix, never attend to padding."""
+        mx=self.mx
+        n=k.shape[2];end=offset+n
+        if self.cache_mode=="concat":
+            if previous is not None:
+                k=mx.concatenate((previous[0],k),axis=2)
+                v=mx.concatenate((previous[1],v),axis=2)
+            return (k,v),k,v
+        capacity=min(self.config.n_positions,((end+self.cache_step-1)//self.cache_step)*self.cache_step)
+        if previous is None:
+            kb=mx.zeros((*k.shape[:2],capacity,k.shape[-1]),dtype=k.dtype)
+            vb=mx.zeros((*v.shape[:2],capacity,v.shape[-1]),dtype=v.dtype)
+        else:
+            kb,vb=previous
+            if end>kb.shape[2]:
+                extra=capacity-kb.shape[2]
+                kb=mx.concatenate((kb,mx.zeros((*k.shape[:2],extra,k.shape[-1]),dtype=k.dtype)),axis=2)
+                vb=mx.concatenate((vb,mx.zeros((*v.shape[:2],extra,v.shape[-1]),dtype=v.dtype)),axis=2)
+        kb[...,offset:end,:]=k
+        vb[...,offset:end,:]=v
+        return (kb,vb),kb[...,:end,:],vb[...,:end,:]
+
     def decode_logits(self,ids,past,rows=None):
         import torch
         mx=self.mx
-        offset=0 if past is None else past[0][0].shape[2]
+        offset=0 if past is None else past[0]
+        previous=None if past is None else past[1]
         n=len(ids)
         if offset+n>self.config.n_positions:raise ValueError("MLX context overflow")
         x=(self.wte[mx.array(ids)]+self.wpe[mx.arange(offset,offset+n)])[None,:,:]
@@ -87,10 +114,8 @@ class MLXDecoder:
         for i,(ln1,qkv,proj,ln2,fc,mlp) in enumerate(self.blocks):
             q,k,v=mx.split(self._linear(self._norm(x,ln1),qkv),3,axis=-1)
             q,k,v=[a.reshape(1,n,self.heads,self.dim).transpose(0,2,1,3) for a in (q,k,v)]
-            if past is not None:
-                k=mx.concatenate((past[i][0],k),axis=2)
-                v=mx.concatenate((past[i][1],v),axis=2)
-            cache.append((k,v))
+            allocated,k,v=self._append_kv(None if previous is None else previous[i],k,v,offset)
+            cache.append(allocated)
             scale=self.dim**-.5 if self.config.scale_attn_weights else 1.
             if self.config.scale_attn_by_inverse_layer_idx:scale/=i+1
             a=mx.fast.scaled_dot_product_attention(q,k,v,scale=scale,mask=mask)
@@ -101,4 +126,4 @@ class MLXDecoder:
         logits=self._matmul(self._norm(x,self.final)[0,-1],self._head(rows))
         mx.eval(logits,cache)
         # One explicit synchronization; no per-mask GPU transfers.
-        return torch.from_numpy(self.np.array(logits,dtype=self.np.float32,copy=True)),cache
+        return torch.from_numpy(self.np.array(logits,dtype=self.np.float32,copy=True)),(offset+n,cache)
