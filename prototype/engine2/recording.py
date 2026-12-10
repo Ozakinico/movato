@@ -7,6 +7,20 @@ from dataclasses import asdict
 import json
 from events import Event
 
+def recording_paths(base):
+    """Keep dispatch and MIDI output naming in one place."""
+    base=Path(base)
+    return base.with_suffix(".json"),base.with_suffix(".mid")
+
+def validate_output_paths(log,record):
+    """Fail before opening camera/audio; compare resolved paths and existing aliases."""
+    if record is None:
+        return
+    log=Path(log)
+    for path in recording_paths(record):
+        if log.resolve()==path.resolve() or (log.exists() and path.exists() and log.samefile(path)):
+            raise ValueError(f"--log and --record output overlap: {path}. Use distinct names (e.g. trial-perf.json and trial).")
+
 class Recorder:
     def __init__(self):
         self.queue=SimpleQueue()
@@ -53,10 +67,11 @@ class Recorder:
         meta={"format":"movato-dispatch-v1","time_basis":"PortAudio scheduled DAC time; not measured acoustic output",
               "controls_time_basis":"relative control clock; not sample-aligned",
               "metadata":metadata or {},"notes":[asdict(n) for n in notes],"controls":controls}
-        base.with_suffix(".json").write_text(json.dumps(meta,indent=2),encoding="utf-8")
+        dispatch_path,midi_path=recording_paths(base)
+        dispatch_path.write_text(json.dumps(meta,indent=2),encoding="utf-8")
         if notes:
             from midi_io import write_midi
-            write_midi(base.with_suffix(".mid"),notes,120.)
+            write_midi(midi_path,notes,120.)
         return len(notes)
 
 def read_recording(path):
