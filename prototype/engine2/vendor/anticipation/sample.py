@@ -91,15 +91,18 @@ class SlotProjection:
             self.rows[slot]=torch.arange(lo,hi,device=w.device)
             self.weights[slot]=w[lo:hi]
         p=range(MAX_INSTR) if programs is None else sorted(programs)
+        self.programs=tuple(p)
         ids=[NOTE_OFFSET+i*MAX_PITCH+j for i in p for j in range(MAX_PITCH)]+[REST]
         self.rows[2]=torch.tensor(ids,device=w.device,dtype=torch.long)
         self.weights[2]=w.index_select(0,self.rows[2])
-    def project(self,hidden,slot):
+    def compact(self,hidden,slot):
         bias=getattr(self.model.lm_head,'bias',None)
         if bias is not None:bias=bias.index_select(0,self.rows[slot])
-        small=F.linear(hidden,self.weights[slot],bias)
+        return F.linear(hidden,self.weights[slot],bias)
+    def project(self,hidden,slot):
+        small=self.compact(hidden,slot)
         full=small.new_full((self.model.lm_head.weight.shape[0],),-float('inf'))
-        full.index_copy_(0,self.rows[slot],small)
+        full.scatter_(0,self.rows[slot],small)
         return full
 
 class CachedDecoder:
@@ -111,7 +114,7 @@ class CachedDecoder:
         self.projection=projection
         self.stats=stats
 
-    def logits(self, ids, slot=None):
+    def logits(self, ids, slot=None, compact=False):
         reuse = (self.past is not None and len(ids) > len(self.prefix)
                  and ids[:len(self.prefix)] == self.prefix)
         suffix = ids[len(self.prefix):] if reuse else ids
@@ -124,7 +127,7 @@ class CachedDecoder:
             self.stats['projected_rows']+=len(self.projection.rows[slot]) if fast else getattr(getattr(self.model,'config',None),'vocab_size',0)*len(suffix)
         if fast:
             out=self.model.transformer(tensor,past_key_values=self.past if reuse else None,use_cache=True,return_dict=True)
-            logits=self.projection.project(out.last_hidden_state[0,-1],slot)
+            logits=(self.projection.compact if compact else self.projection.project)(out.last_hidden_state[0,-1],slot)
         else:
             out=self.model(tensor,past_key_values=self.past if reuse else None,use_cache=True)
             logits=out.logits[0,-1].clone()
@@ -146,30 +149,53 @@ def add_token(model, z, tokens, top_p, current_time, debug=False, guidance=None,
     with torch.no_grad():
         for i in range(3):
             ids = z + history + new_token
+            projection=decoder.projection if decoder is not None else None
+            compact=bool(projection is not None and projection.enabled and
+                         (guidance is None or hasattr(guidance,'compact')))
+            tick=time.perf_counter() if decoder is not None and decoder.stats is not None else None
             if decoder is None:
                 input_tokens = torch.tensor(ids).unsqueeze(0).to(model.device)
                 logits = model(input_tokens).logits[0,-1].clone()
             else:
-                logits = decoder.logits(ids,i)
-
-            idx = len(ids)-1
-            logits = safe_logits(logits, idx)
-            if i == 0:
-                logits = future_logits(logits, current_time - offset)
-            elif i == 2:
-                logits = instr_logits(logits, tokens)
-            if guidance is not None:
-                logits = guidance(logits, i, offset, new_token, tokens)
+                logits = decoder.logits(ids,i,compact=compact)
+            if tick is not None:
+                decoder.stats['forward_host_seconds']+=time.perf_counter()-tick
+                tick=time.perf_counter()
             rows=None
-            if decoder is not None and decoder.projection is not None and decoder.projection.enabled:
-                rows=decoder.projection.rows[i]
-                logits=logits.index_select(0,rows)
+            if compact:
+                rows=projection.rows[i]
+                if i==0:
+                    logits[:max(0,current_time-offset)]=-math.inf
+                elif i==2:
+                    instrs=ops.get_instruments(tokens)
+                    if len(instrs)>=15:
+                        for j,program in enumerate(projection.programs):
+                            if program not in instrs:
+                                logits[j*MAX_PITCH:(j+1)*MAX_PITCH]=-math.inf
+                if guidance is not None:
+                    logits=guidance.compact(logits,i,offset,new_token,tokens,projection.programs)
+            else:
+                logits=safe_logits(logits,len(ids)-1)
+                if i==0:
+                    logits=future_logits(logits,current_time-offset)
+                elif i==2:
+                    logits=instr_logits(logits,tokens)
+                if guidance is not None:
+                    logits=guidance(logits,i,offset,new_token,tokens)
+                if projection is not None and projection.enabled:
+                    rows=projection.rows[i]
+                    logits=logits.index_select(0,rows)
+            if tick is not None:
+                decoder.stats['guidance_host_seconds']+=time.perf_counter()-tick
+                tick=time.perf_counter()
             logits=nucleus(logits,top_p)
             probs=F.softmax(logits,dim=-1)
             if not torch.isfinite(probs).all() or probs.sum()<=0:
                 raise RuntimeError('No valid token probability remains after constraints')
             token=torch.multinomial(probs,1)
             token=int(rows[token].item()) if rows is not None else int(token)
+            if tick is not None:
+                decoder.stats['sampling_host_seconds']+=time.perf_counter()-tick
             new_token.append(token)
             if i==0 and end_time is not None and token+offset-TIME_OFFSET>=end_time:
                 return [token+offset]
@@ -220,7 +246,7 @@ def generate(model, start_time, end_time, inputs=None, controls=None, top_p=1.0,
 
     current_time = ops.max_time(prompt, seconds=False)
     projection=SlotProjection(model,getattr(guidance,'programs',None)) if fast and use_cache else None
-    if stats is not None:stats.update(forward_calls=0,cache_hits=0,input_tokens=0,projected_rows=0,stop='horizon',events=0,fast=bool(projection and projection.enabled),covered_seconds=0.)
+    if stats is not None:stats.update(forward_calls=0,cache_hits=0,input_tokens=0,projected_rows=0,forward_host_seconds=0.,guidance_host_seconds=0.,sampling_host_seconds=0.,stop='horizon',events=0,fast=bool(projection and projection.enabled),covered_seconds=0.)
     decoder=CachedDecoder(model,projection,stats) if use_cache else None
     if debug:
         print('Current time:', current_time)
