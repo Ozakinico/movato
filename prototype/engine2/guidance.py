@@ -153,3 +153,75 @@ class SamplingGuidance:
                 if pitched>=self.spec["polyphony"]:
                     logits[NOTE_OFFSET:NOTE_OFFSET+128*MAX_PITCH]=-math.inf
         return logits
+
+    def compact(self, logits, slot, offset, prefix, history, programs):
+        """Same constraints on legal rows only; no full-vocabulary scatter."""
+        import torch
+        from anticipation.config import TIME_RESOLUTION, MAX_TIME, MAX_DUR, MAX_PITCH
+        from anticipation.vocab import TIME_OFFSET, DUR_OFFSET, NOTE_OFFSET, REST
+        device, dtype = str(logits.device), logits.dtype
+        if slot == 0 and self.spec:
+            step=rhythm_grid_step_ticks({"unit":self.spec["grid"]},round(TIME_RESOLUTION*60/self.bpm))
+            phase=(offset-round(self.origin*TIME_RESOLUTION))%step
+            key=("grid",device,dtype,phase)
+            if key not in self.cache:
+                self.cache[key]=((torch.arange(MAX_TIME,device=logits.device)+phase)%step!=0).to(dtype)*math.log(1-self.spec["grid_strength"])
+            logits+=self.cache[key]
+            if history:
+                onsets=[t for t,n in zip(history[::3],history[2::3]) if NOTE_OFFSET<=n<REST]
+                last=max(onsets,default=-1)
+                rel=last-offset-TIME_OFFSET
+                if self.density is not None and 0<=rel<MAX_TIME:
+                    end=min(MAX_TIME,rel+max(1,round(TIME_RESOLUTION*60/self.bpm*.45)))
+                    logits[rel:end]+=.5*(self.density-.5)
+                if onsets.count(last)>=self.spec["onsets"] and 0<=rel<MAX_TIME-1:
+                    logits[rel]=-math.inf
+        elif slot == 1 and self.spec:
+            key=("duration",device,dtype)
+            if key not in self.cache:
+                sec=torch.arange(MAX_DUR,device=logits.device,dtype=dtype)/TIME_RESOLUTION
+                target=self.spec["duration"]*(108/self.bpm)
+                if self.articulation is not None:target*=1.5-.9*self.articulation
+                if self.flow is not None:target*=.75+.50*self.flow
+                self.cache[key]=-torch.abs(torch.log((sec+.025)/(target+.025)))*self.spec["duration_strength"]
+            logits+=self.cache[key]
+        elif slot == 2 and (self.spec or self.allowed is not None or self.programs is not None):
+            key=("compact_pitch",device,dtype,programs)
+            if key not in self.cache:
+                # Use the reference implementation for static priors; build once
+                # per phrase, then keep only the selected instrument rows.
+                base=torch.zeros(REST+1,device=logits.device,dtype=dtype)
+                self(base,2,offset,[],())
+                self.cache[key]=torch.cat([base[NOTE_OFFSET+p*MAX_PITCH:NOTE_OFFSET+(p+1)*MAX_PITCH] for p in programs]+[base[REST:REST+1]])
+            logits+=self.cache[key]
+            if self.spec and prefix:
+                onset=prefix[0]+offset
+                active=[n for t,d,n in zip(history[::3],history[1::3],history[2::3])
+                        if NOTE_OFFSET<=n<REST and t<=onset<t+d-DUR_OFFSET]
+                pitched=[n for n in active if n<NOTE_OFFSET+128*MAX_PITCH]
+                positions={p:j for j,p in enumerate(programs)}
+                if self.harmony:
+                    elapsed=(onset-TIME_OFFSET)/TIME_RESOLUTION-self.origin
+                    pcs=self.harmony[min(len(self.harmony)-1,max(0,int(elapsed*self.bpm/120)))]
+                    key=("harmony",pcs,device,dtype)
+                    if key not in self.cache:
+                        self.cache[key]=torch.tensor([.30 if p%12 in pcs else 0. for p in range(MAX_PITCH)],device=logits.device,dtype=dtype)
+                    for p in self.harmony_programs:
+                        if p in positions:
+                            j=positions[p]*MAX_PITCH
+                            logits[j:j+MAX_PITCH]+=self.cache[key]
+                if self.tension is not None and pitched:
+                    # All friction intervals are invariant modulo an octave.
+                    # A single vector transfer replaces per-active-note kernels.
+                    pitches=[(n-NOTE_OFFSET)%MAX_PITCH for n in pitched]
+                    friction=[sum(abs(p-q)%12 in (1,2,6,10,11) for q in pitches) for p in range(MAX_PITCH)]
+                    weight=torch.tensor(friction,device=logits.device,dtype=dtype)/len(pitched)*(self.tension-.5)*.7
+                    for j,p in enumerate(programs):
+                        if p!=128:logits[j*MAX_PITCH:(j+1)*MAX_PITCH]+=weight
+                for n in set(active):
+                    p,pitch=divmod(n-NOTE_OFFSET,MAX_PITCH)
+                    if p in positions:logits[positions[p]*MAX_PITCH+pitch]=-math.inf
+                if len(pitched)>=self.spec["polyphony"]:
+                    for j,p in enumerate(programs):
+                        if p!=128:logits[j*MAX_PITCH:(j+1)*MAX_PITCH]=-math.inf
+        return logits
