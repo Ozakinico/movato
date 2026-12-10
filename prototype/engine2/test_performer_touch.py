@@ -1,0 +1,122 @@
+import unittest
+from dataclasses import replace
+from pathlib import Path
+from tempfile import TemporaryDirectory
+import json
+from types import SimpleNamespace
+
+from performer_touch import Touch,TouchEngine,from_motion
+from live_audio import Scheduler
+from live_controls import Intent
+from live_plan import Planner
+from live_music import register_voicing
+from live_budget import LiveBudget
+from events import Event
+from recording import Recorder
+from test_live import FakeSynth
+
+class Synth(FakeSynth):
+    def cc(self,*args):self.calls.append(('cc',*args))
+
+class PerformerTests(unittest.TestCase):
+    def test_motion_targets_have_directional_contrast(self):
+        low=from_motion(Intent(),SimpleNamespace(speed=.2,spread=.15,height=.2,sharpness=.05))
+        high=from_motion(Intent(),SimpleNamespace(speed=2.,spread=.8,height=.8,sharpness=.5))
+        self.assertGreater(high.energy-low.energy,.5)
+        self.assertGreater(high.articulation-low.articulation,.5)
+        self.assertIsNone(from_motion(Intent(),None))
+
+    def test_touch_contrast_and_stale_tracking(self):
+        e=TouchEngine((40,42,48))
+        e.update(0.,Touch(.15,.2,.2,.05))
+        e.step(.10,.2)
+        quiet,length=e.attack(40,80,.5,.10)
+        self.assertAlmostEqual(length,.5)
+        e.update(.20,Touch(.9,.8,.8,.95))
+        e.stroke(.20,.9)
+        e.step(.25,.2)
+        loud,short=e.attack(40,80,.5,.25)
+        self.assertGreater(loud,quiet+20)
+        self.assertLess(short,.3)
+        self.assertEqual(e.attack(40,80,.5,1.),(80,.5))
+        self.assertEqual(e.attack(128,80,.5,.25),(80,.5))
+        self.assertEqual(e.diagnostics()['adapted_attacks'],2)
+        self.assertEqual(e.diagnostics()['shortened_attacks'],1)
+        self.assertEqual(e.diagnostics()['stroke_count'],1)
+
+    def test_dispatch_uses_latest_control_and_preserves_user_and_drums(self):
+        r=Recorder();s=Scheduler(1000,[40,42,48,73],r,touch_programs=(40,42,48));f=Synth()
+        s.note(1.4,.5,65,40,80)
+        s.note(1.4,.5,60,73,77,user=True)
+        s.note(1.4,.12,36,128,91)
+        s.performer_control(1.,Touch(.1,.2,.2,.1))
+        s.block(1.,200,f,lambda *_:None)
+        s.performer_control(1.2,Touch(.9,.8,.8,.95),.8)
+        s.block(1.2,200,f,lambda *_:None)
+        s.block(1.4,100,f,lambda *_:None)
+        s.block(1.5,500,f,lambda *_:None)
+        r.drain()
+        self.assertEqual(len(r.notes),3)
+        n=next(n for n in r.notes if n.program==40)
+        self.assertGreater(n.velocity,80)
+        self.assertLess(n.duration,.3)
+        self.assertAlmostEqual(n.start,0.)
+        direct=next(n for n in r.notes if n.program==73)
+        self.assertEqual(direct.velocity,77)
+        self.assertTrue(direct.locked)
+        self.assertAlmostEqual(direct.duration,.5)
+        drum=next(n for n in r.notes if n.program==128)
+        self.assertEqual(drum.velocity,91)
+        self.assertAlmostEqual(drum.duration,.12)
+        self.assertEqual(s.late,0)
+        self.assertFalse(any(x[0]=='cc' and x[1] in (s.channels[73],9) for x in f.calls))
+        self.assertEqual(s.touch.diagnostics()['adapted_attacks'],1)
+        with TemporaryDirectory() as tmp:
+            import mido
+            p=Path(tmp)/'touch'
+            self.assertEqual(r.save(p),3)
+            payload=json.loads(p.with_suffix('.json').read_text())
+            self.assertTrue(payload['dispatch_cc11'])
+            midi=mido.MidiFile(str(p.with_suffix('.mid')))
+            self.assertTrue(any(m.type=='control_change' and m.control==11 for m in midi))
+
+    def test_reset_clears_pending_stroke_and_notes(self):
+        s=Scheduler(1000,[40],touch_programs=(40,));f=Synth()
+        s.performer_control(0.,Touch(.9,.5,.5,.9),1.)
+        s.note(1.,.3,60,40,80)
+        s.reset()
+        s.block(0.,200,f,lambda *_:None)
+        s.block(1.,500,f,lambda *_:None)
+        self.assertFalse(any(x[0]=='on' for x in f.calls))
+        self.assertEqual(s.touch.diagnostics()['stroke_count'],0)
+
+    def test_embodied_planner_preserves_valid_phrase_not_stale_target(self):
+        p=Planner(1,continuous_intent=True,performer_touch=True)
+        p.begin(10.)
+        req=p.request(Intent(energy=.2,articulation=.1),forecast=True)
+        p.complete(req,[Event(0,.5,67,40,80)])
+        self.assertIsNone(p.rejection_reason(req,Intent(energy=.85,articulation=.9)))
+        self.assertEqual(p.rejection_reason(req,Intent(density=1.)), 'intent_density')
+        p.boundary+=1.
+        self.assertEqual(p.rejection_reason(req,Intent()),'target_shift')
+
+    def test_register_preserves_contour_and_locked_notes(self):
+        notes=(Event(0,.3,60,40,80),Event(.4,.4,64,40,82),Event(0,1.,40,42,75))
+        high,shift=register_voicing(notes,(40,42,48),Intent(register=.95))
+        self.assertEqual(shift,12)
+        self.assertEqual([n.pitch for n in high],[72,76,40])
+        self.assertEqual(high[1].pitch-high[0].pitch,4)
+        self.assertEqual(register_voicing(notes,(40,42,48),Intent(register=.95),theme=notes[:1]),(notes,0))
+        locked=(replace(notes[0],locked=True),*notes[1:])
+        self.assertEqual(register_voicing(locked,(40,42,48),Intent(register=.95)),(locked,0))
+
+    def test_shorter_reserve_still_accounts_for_measured_tail(self):
+        b=LiveBudget()
+        for _ in range(3):b.observe_inference(.20,2.22,True)
+        lead=b.request_lead(2.22,.30,floor=.25,warmup=3,min_seconds=.55)
+        self.assertGreaterEqual(lead,.30+.55+.12)
+        self.assertLess(lead,1.1)
+        b.observe_inference(1.8,2.22,True)
+        self.assertGreater(b.request_lead(2.22,.30,floor=.25,warmup=3,min_seconds=.55),2.22)
+        b.observe_inference(.1,2.22,False)
+        self.assertIsNone(b.request_lead(2.22,.30,floor=.25,warmup=3,min_seconds=.55))
