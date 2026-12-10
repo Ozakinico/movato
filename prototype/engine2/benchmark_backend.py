@@ -60,11 +60,12 @@ def main():
     p.add_argument('--bits',type=int,choices=(0,4,8),default=0)
     p.add_argument('--events',type=int,default=32);p.add_argument('--threads',type=int,default=2)
     p.add_argument('--offline',action='store_true');p.add_argument('--require-parity',action='store_true')
+    p.add_argument('--reference-attention',choices=('eager','sdpa'),default='eager',help='sdpa is legacy diagnostic only')
     p.add_argument('--output',type=Path,default=Path('auditions/backend.json'))
     a=p.parse_args()
     if not 1<=a.events<=300:p.error('events must be 1–300')
     programs=(40,42,48,73,60)
-    ref=Anticipatory('cpu',offline=a.offline,cpu_threads=a.threads)
+    ref=Anticipatory('cpu',offline=a.offline,cpu_threads=a.threads,attention_impl=a.reference_attention)
     reference,rt=run(ref,a.events,programs)
     revision=ref.revision
     del ref
@@ -72,10 +73,10 @@ def main():
     logits,ct=run(candidate,a.events,programs)
     quality=compare(reference,logits)
     result=dict(device=a.device,precision=a.precision,bits=a.bits,revision=revision,platform=platform.platform(),
-                reference=timing(rt),candidate=timing(ct),speedup=sum(rt)/sum(ct),quality=quality,
+                reference_attention=a.reference_attention,reference=timing(rt),candidate=timing(ct),speedup=sum(rt)/sum(ct),quality=quality,
                 limitation='fixed legal-slot logits; no subjective musical quality or live I/O measurement')
     a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(json.dumps(result,indent=2))
     print(json.dumps({**result,'quality':{k:v for k,v in quality.items() if k!='rows'}}))
-    if a.require_parity and (quality['max_kl']>.001 or quality['median_top10_overlap']<.9):raise SystemExit(1)
+    if a.require_parity and (a.reference_attention!='eager' or quality['max_kl']>.001 or quality['median_top10_overlap']<.9):raise SystemExit(1)
 
 if __name__=='__main__':main()
