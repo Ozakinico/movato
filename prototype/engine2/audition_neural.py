@@ -35,11 +35,18 @@ def source_anchors(score,program):
     return tuple(Event(n.start*factor,(end-n.start)*factor,n.pitch,program,n.velocity,True)
         for n,end,_ in sounding(score.voices[0]))
 
-def make_comparison(model,bars,bpm,seed,meter,key,intent,ensemble,curve,*,candidates=2,conditioned=False,lead_first=False,controls=None,profile='balanced',block_bars=4,programs=None):
+def make_comparison(model,bars,bpm,seed,meter,key,intent,ensemble,curve,*,candidates=2,conditioned=False,lead_first=False,directed=False,recall=.55,controls=None,profile='balanced',block_bars=4,programs=None):
     programs=select_programs(ensemble,custom=programs)
     intents=recorded_trajectory(controls,bars,intent) if controls else test_trajectory(section_levels(bars,curve),intent)
     base,arranged,report=baseline(bars,bpm,seed,meter,key,intent,programs,ensemble,intents)
-    if conditioned and lead_first:raise ValueError('choose one infill mode')
+    if sum((conditioned,lead_first,directed))>1:raise ValueError('choose one composition mode')
+    if directed:
+        from neural_director import DirectorConfig,compose_directed
+        raw,trace=compose_directed(model,bars,bpm,meter,key,programs,intents,seed,DirectorConfig(block_bars,candidates,recall))
+        score,adaptation=to_score(raw,bars,bpm,meter,key,programs)
+        return raw,score,arranged,dict(seed=seed,mode='directed neural composition',requested_programs=programs,
+            model_revision=getattr(model,'revision',None),director=trace,blocks=[],adaptation=adaptation,baseline=report,
+            energy_levels=[p.energy for p in intents],raw_notes=[asdict(n) for n in raw])
     lead_trace=[]
     if lead_first:
         anchors,lead_trace=learned_anchors(model,bars,bpm,meter,key,programs[0],intents,seed,candidates=candidates,block_bars=block_bars)
@@ -67,6 +74,8 @@ def main():
     group=p.add_mutually_exclusive_group()
     group.add_argument('--conditioned',action='store_true')
     group.add_argument('--lead-first',action='store_true')
+    group.add_argument('--directed',action='store_true')
+    p.add_argument('--recall',type=float,default=.55)
     p.add_argument('--density',type=float,default=.52)
     p.add_argument('--flow',type=float,default=.72)
     p.add_argument('--tension',type=float,default=.48)
@@ -84,7 +93,7 @@ def main():
     from models import Anticipatory
     model=Anticipatory(a.device,offline=a.offline,cpu_threads=2)
     raw,score,base,report=make_comparison(model,a.bars,a.bpm,a.seed,Meter(a.meter),Key(a.key,a.mode),
-        MusicalIntent(RhythmIntent(a.density,a.flow,.25,.18),.32,a.tension,a.depth,a.drive),a.ensemble,a.curve,candidates=a.candidates,conditioned=a.conditioned,lead_first=a.lead_first,controls=a.controls,
+        MusicalIntent(RhythmIntent(a.density,a.flow,.25,.18),.32,a.tension,a.depth,a.drive),a.ensemble,a.curve,candidates=a.candidates,conditioned=a.conditioned,lead_first=a.lead_first,directed=a.directed,recall=a.recall,controls=a.controls,
         profile=a.profile,block_bars=a.block_bars,programs=a.programs)
     out=a.output;out.parent.mkdir(parents=True,exist_ok=True)
     raw_path=out.with_name(out.name+'-raw')
@@ -99,5 +108,6 @@ def main():
                    mix=None if label=='hybrid-unmixed' else plan_mix(s,report['energy_levels']),
                    expressive=label=='baseline',stems=a.stems and label=='hybrid')
     print(json.dumps(report['adaptation']))
-    print('model notes:',sum(b['candidates'][b['chosen']]['model_notes'] for b in report['blocks']))
+    if a.directed:print('director:',json.dumps({k:v for k,v in report['director'].items() if k not in ('windows','theme')}))
+    else:print('model notes:',sum(b['candidates'][b['chosen']]['model_notes'] for b in report['blocks']))
 if __name__=='__main__':main()
