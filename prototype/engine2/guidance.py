@@ -18,7 +18,7 @@ def profile_spec(profile):
 
 
 class SamplingGuidance:
-    def __init__(self, profile, bpm, allowed_programs=None, pitch_mask=None, *, register=None, articulation=None, tension=None, origin=0., tonal=None, density=None, flow=None, harmony=(), harmony_programs=(), program_priors=None):
+    def __init__(self, profile, bpm, allowed_programs=None, pitch_mask=None, *, register=None, articulation=None, tension=None, origin=0., tonal=None, density=None, flow=None, harmony=(), harmony_programs=(), program_priors=None, role_balance=0., role_targets=None):
         if not math.isfinite(bpm) or bpm<=0:
             raise ValueError("invalid guide tempo")
         self.spec=profile_spec(profile)
@@ -36,6 +36,14 @@ class SamplingGuidance:
             raise ValueError('invalid harmony horizon')
         self.harmony_programs=tuple(harmony_programs)
         self.program_priors=dict(program_priors or {})
+        if not math.isfinite(role_balance) or not 0<=role_balance<=4:
+            raise ValueError("invalid role balance")
+        self.role_balance=role_balance
+        self.role_targets=dict(role_targets or {})
+        if any(type(p) is not int or not 0<=p<128 or not math.isfinite(v) or v<=0 for p,v in self.role_targets.items()):
+            raise ValueError("invalid role targets")
+        if self.role_targets and abs(sum(self.role_targets.values())-1)>1e-6:
+            raise ValueError("role targets must sum to one")
         for program,(lo,hi,bias) in self.program_priors.items():
             if type(program)!=int or not 0<=program<128 or not 0<=lo<=hi<=127 or not math.isfinite(bias) or abs(bias)>1:
                 raise ValueError('invalid instrument prior')
@@ -52,6 +60,18 @@ class SamplingGuidance:
         if self.programs is not None and (not self.programs or any(type(p) is not int or not 0<=p<=128 for p in self.programs)):
             raise ValueError("invalid allowed programs")
         self.cache={}
+
+    def _balance(self,history):
+        from collections import Counter
+        from anticipation.config import TIME_RESOLUTION, MAX_PITCH
+        from anticipation.vocab import TIME_OFFSET, NOTE_OFFSET, REST
+        from live_context import balance_bias
+        # Only generated notes in the current phrase count; past context
+        # cannot predetermine the orchestration of the next phrase.
+        origin=round(self.origin*TIME_RESOLUTION)+TIME_OFFSET
+        counts=Counter((n-NOTE_OFFSET)//MAX_PITCH for t,n in zip(history[::3],history[2::3])
+            if t>=origin and NOTE_OFFSET<=n<REST)
+        return balance_bias(counts,self.role_targets,self.role_balance)
 
     def __call__(self, logits, slot, offset, prefix, history=()):
         import torch
@@ -130,6 +150,10 @@ class SamplingGuidance:
                 for program in self.harmony_programs:
                     lo=NOTE_OFFSET+program*MAX_PITCH
                     logits[lo:lo+MAX_PITCH]+=self.cache[key]
+            if self.spec and self.role_balance and prefix:
+                for p,bias in self._balance(history).items():
+                    lo=NOTE_OFFSET+p*MAX_PITCH
+                    logits[lo:lo+MAX_PITCH]+=bias
             # Tension is a soft preference for upper/lower interval friction, not a key guess.
             if self.spec and self.tension is not None and history and prefix:
                 onset=prefix[0]+offset
@@ -200,6 +224,11 @@ class SamplingGuidance:
                         if NOTE_OFFSET<=n<REST and t<=onset<t+d-DUR_OFFSET]
                 pitched=[n for n in active if n<NOTE_OFFSET+128*MAX_PITCH]
                 positions={p:j for j,p in enumerate(programs)}
+                if self.role_balance:
+                    for p,bias in self._balance(history).items():
+                        if p in positions:
+                            j=positions[p]*MAX_PITCH
+                            logits[j:j+MAX_PITCH]+=bias
                 if self.harmony:
                     elapsed=(onset-TIME_OFFSET)/TIME_RESOLUTION-self.origin
                     pcs=self.harmony[min(len(self.harmony)-1,max(0,int(elapsed*self.bpm/120)))]
