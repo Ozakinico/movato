@@ -162,7 +162,7 @@ class SamplingTests(unittest.TestCase):
         config._attn_implementation="eager"
         model=GPT2LMHeadModel(config).eval()
         a=MLXDecoder(model,cache_mode="concat")
-        b=MLXDecoder(model,cache_mode="block")
+        b=MLXDecoder(model,cache_mode="block",fused=True)
         b.cache_step=4
         da,db,ref=CachedDecoder(a),CachedDecoder(b),CachedDecoder(model)
         ids=[1,2,3]
@@ -175,3 +175,18 @@ class SamplingTests(unittest.TestCase):
             ids=[7,8,9,10,11]
             self.assertTrue(torch.allclose(da.logits(ids),db.logits(ids),atol=2e-4,rtol=1e-3))
             self.assertEqual(db.past[0],len(ids))
+
+    def test_dynamic_role_balance_compact_matches_reference(self):
+        from guidance import SamplingGuidance
+        from anticipation.vocab import NOTE_OFFSET,TIME_OFFSET,DUR_OFFSET,REST
+        from live_context import role_targets
+        programs=(40,42,48)
+        guide=SamplingGuidance("balanced",108,programs,origin=1.,role_balance=2.,role_targets=role_targets(programs))
+        hist=[TIME_OFFSET+20,DUR_OFFSET+5,NOTE_OFFSET+40*128+60]
+        hist += [x for i in range(8) for x in (TIME_OFFSET+100+i*10,DUR_OFFSET+5,NOTE_OFFSET+48*128+60)]
+        prefix=[TIME_OFFSET+190,DUR_OFFSET+20]
+        a=guide(torch.zeros(REST+1),2,0,prefix,hist)
+        b=guide.compact(torch.zeros(len(programs)*128+1),2,0,prefix,hist,programs)
+        expected=torch.cat([a[NOTE_OFFSET+p*128:NOTE_OFFSET+(p+1)*128] for p in programs]+[a[REST:REST+1]])
+        self.assertTrue(torch.allclose(a.new_tensor(expected),b))
+        self.assertGreater(float(b[60]),float(b[256+60]))
