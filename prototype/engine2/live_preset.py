@@ -75,6 +75,18 @@ TRIAL_TASKS_JA={
     'smooth':'止めずに、流れるように滑らかに動かす',
     'free':'自由に動いて音楽を表現する',
 }
-def trial_instruction(task,language='en'):
+EMBODIED_TASKS_JA={**TRIAL_TASKS_JA,
+    'neutral':'自然に動いて、音の強弱を感じる',
+    'compact':'胸の前で小さく動く（静かな音）',
+    'broad':'腕を大きく開いて戻す（強い音と弱い音）',
+    'low':'手を胸より低くして、ゆっくり動く',
+    'high':'手を顔の高さまで上げ、同じ速さで動く',
+    'sharp':'腕を振って、打点で音にアクセントをつける',
+    'smooth':'ゆっくり滑らかに、音をつなげるように動く',
+    'free':'自由に演奏する：途中で動きを止め、また動かす',
+}
+
+def trial_instruction(task,language='en',*,embodied=False):
     if task is None:return None
-    return (task[0],TRIAL_TASKS_JA[task[0]]) if language=='ja' else task
+    prompts=EMBODIED_TASKS_JA if embodied else TRIAL_TASKS_JA
+    return (task[0],prompts[task[0]]) if language=='ja' else task
