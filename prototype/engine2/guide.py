@@ -40,7 +40,7 @@ def draw_targets(cv,image,lm,state,hits=(),role='drums',drums='auto',count=None)
         if not starting:
             cv.arrowedLine(image,(x,y),project(sign*READY_X,.82),color,2,cv.LINE_AA,tipLength=.3)
 
-def panel(cv,image,controller,planner,now,held,drums,last_hit,status,debug=False,details=(),role='drums',rearm=False,count=None):
+def panel(cv,image,controller,planner,now,held,drums,last_hit,status,debug=False,details=(),role='drums',rearm=False,count=None,*,guided=False):
     import numpy as np
     h,w=image.shape[:2]
     factor=min(1.,960/w,540/h)
@@ -80,6 +80,8 @@ def panel(cv,image,controller,planner,now,held,drums,last_hit,status,debug=False
     if state=='PERFORMING' and role=='melody':
         message='Right hand = melody. Left hand = snare.'
     if state=='PERFORMING' and drums=='off' and role=='drums': message='Drums are off. Move freely to shape the music.'
+    if guided:
+        message='Press Enter when model is ready.' if state=='STANDBY' else 'Move freely: guided trial, fixed tempo.'
     text(message,15,87,.48)
     if beat is not None and not held:
         x=max(160,w//2-68); cv.line(ui,(x-10,49),(x+106,49),(67,73,82),2,cv.LINE_AA)
@@ -93,11 +95,11 @@ def panel(cv,image,controller,planner,now,held,drums,last_hit,status,debug=False
         cv.line(ui,(x-10,49),(x+106,49),(67,73,82),3,cv.LINE_AA)
         cv.line(ui,(x-10,49),(x-10+round(116*count.progress),49),accent,3,cv.LINE_AA)
     elif state=='STANDBY':
-        text('Enter: start at preset BPM. Space: tap tempo.',15,111,.45,muted)
+        text(status[:110] if guided else 'Enter: start at preset BPM. Space: tap tempo.',15,111,.45,muted)
     else:
         text(status[:110],15,111,.45,muted)
-    text('T tempo mode (standby)   Y drums (standby)   C role   K calibrate',15,140,.42,muted)
-    text('Enter start   Space count   R reset   Q quit' if state in ('STANDBY','ARMED','COUNT_IN') else 'V hold   E ending   X release   R reset   Q quit   Z details',15,161,.42,muted)
+    text('Guided trial: gesture start / stop / tap tempo disabled' if guided else 'T tempo mode (standby)   Y drums (standby)   C role   K calibrate',15,140,.42,muted)
+    text('Enter start   Q quit   Z details' if guided else 'Enter start   Space count   R reset   Q quit' if state in ('STANDBY','ARMED','COUNT_IN') else 'V hold   E ending   X release   R reset   Q quit   Z details',15,161,.42,muted)
     if debug:
         for i,line in enumerate(details):text(line,15,183+i*19,.40,muted)
     return np.vstack((image,ui))
