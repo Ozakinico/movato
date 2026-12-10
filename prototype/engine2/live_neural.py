@@ -13,7 +13,11 @@ def generate_live(model,req,seed,programs,deadline,cancelled=None,*,context_mode
     v=req.intent
     if context_mode not in ('rolling','sketch'):raise ValueError('invalid context mode')
     history=sketch(req.history,req.history_seconds,v.bpm,programs,v.density) if context_mode=='sketch' else req.history
-    raw=model.generate(req.seconds,seed,programs=programs,profile=v.profile,bpm=v.bpm,
+    motif=tuple(replace(n,locked=True) for n in req.theme if n.program in programs and not n.locked and n.end<=req.seconds+1e-8)
+    # Internal motifs are model controls, not human input. Existing empty
+    # generation rejection remains in force even on a theme-return phrase.
+    options=dict(locked=motif,harmony=req.harmony,harmony_programs=programs[1:3]) if motif or req.harmony else {}
+    raw=model.generate(req.seconds,seed,programs=programs,profile=v.profile,bpm=v.bpm,**options,
         tonal=req.tonal,history=history,history_seconds=req.history_seconds,
         register=v.register,articulation=v.articulation,tension=v.tension,density=v.density,flow=v.flow,
         program_priors=role_priors(programs),max_events=256,role_balance=balance,role_targets=role_targets(programs) if balance or role_mix else None,role_mix=role_mix,phrase_shape=phrase_shape,speculative=speculative,fast=True,deadline=deadline,cancelled=cancelled)
@@ -32,7 +36,12 @@ def generate_live(model,req,seed,programs,deadline,cancelled=None,*,context_mode
     # An incomplete decoding must not masquerade as a completed musical phrase.
     if stats.get('stop')!='horizon' or not stats['deadline_met'] or (cancelled and cancelled()):
         return (),stats
-    notes,edits=clean_raw(tuple(n for n in raw if not n.locked),req.seconds,programs)
+    generated=tuple(n for n in raw if not n.locked)
+    notes,edits=clean_raw(generated+motif,req.seconds,programs)
+    stats['theme_conditioned_notes']=len(motif)
+    stats['new_generated_notes']=sum(not n.locked for n in notes)
+    if not stats['new_generated_notes']:return (),stats
+    notes=tuple(replace(n,locked=False) if n.locked else n for n in notes)
     stats['cleanup']=edits
     stats['deadline_margin_seconds']=deadline-time.monotonic()
     stats['deadline_met']=stats['deadline_margin_seconds']>=0
