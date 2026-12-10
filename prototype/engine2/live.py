@@ -23,7 +23,7 @@ from camera import scan,discover,choose,open_selected
 from camera_names import backend_name,ascii_name,title
 from transport import ConductorClock,FermataGesture
 from colors import add_colors
-from recording import Recorder
+from recording import Recorder,validate_output_paths
 from calibration import Calibration,conduct_gate
 from harmony_plan import plan_harmony
 from rhythm import next_slot,align_generated,accompaniment
@@ -161,6 +161,10 @@ def main():
     p.add_argument("--record",type=Path,help="optional MIDI and dispatched-note JSON recording base path")
     p.add_argument("--log",type=Path,default=Path("auditions/live.json"))
     a=parse_live_args(p)
+    try:
+        validate_output_paths(a.log,a.record)
+    except ValueError as exc:
+        p.error(str(exc))
     if a.trial_windows<0:p.error('--trial-windows must be nonnegative')
     if a.responsive_requests and not a.neural_live:p.error('--responsive-requests requires neural live')
     if a.guided_trial and (a.keyboard or a.trial_windows<8):p.error('--guided-trial requires a camera and at least 8 trial windows')
