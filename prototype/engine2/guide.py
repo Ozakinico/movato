@@ -137,7 +137,8 @@ def performance_panel(cv,image,controller,planner,now,held,*,tracked,usable,arms
         x=w-136+i*31
         cv.circle(ui,(x,24),8,mint if beat==i and not held else dim,-1,cv.LINE_AA)
     if state=='STANDBY':
-        message=('Model loading - wait before starting' if not model_ready else
+        message=('Model failed - check terminal output' if 'FAILED' in model_status.upper() else
+                 'Model loading - wait before starting' if not model_ready else
                  'Step into frame. Press Enter to start' if guided or manual else
                  'Press Enter or raise both hands to start')
     elif state=='PERFORMING':
