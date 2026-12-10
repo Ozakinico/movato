@@ -9,6 +9,7 @@ class LiveBudget:
     def __init__(self):
         self.gaps=deque(maxlen=120)
         self.previous=None
+        self.inference=deque(maxlen=24)
 
     def observe(self,now):
         if self.previous is not None:
@@ -25,6 +26,26 @@ class LiveBudget:
         # Two control-loop iterations plus a small scheduling safety margin.
         # Never reserve less than the existing .24s minimum.
         return min(.60,max(.24,audio_lead+.12,audio_lead+2*self.p95_gap+.03))
+
+    def reset_inference(self):
+        self.inference.clear()
+
+    def observe_inference(self,worker_seconds,phrase_seconds,success):
+        if not success or not math.isfinite(worker_seconds) or not math.isfinite(phrase_seconds) or worker_seconds<=0 or phrase_seconds<=0:
+            self.reset_inference()
+            return
+        self.inference.append((worker_seconds,worker_seconds/phrase_seconds))
+
+    def request_lead(self,phrase_seconds,lookahead):
+        """Conservative late binding after measured warmup. Never relax deadlines.
+        A failed generation clears the estimate and restores eager submission.
+        None means submit eagerly; estimates are valid only in this session."""
+        if len(self.inference)<8:return None
+        ratios=sorted(x[1] for x in self.inference)
+        p95=ratios[math.ceil(.95*len(ratios))-1]
+        reserve=max(1.,.65*phrase_seconds,1.5*p95*phrase_seconds,
+                    1.1*max(x[0] for x in self.inference))
+        return lookahead+reserve+.12
 
     def telemetry(self):
         return dict(frame_samples=len(self.gaps),frame_p95_ms=1000*self.p95_gap,
