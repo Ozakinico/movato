@@ -208,12 +208,19 @@ class IndependentExpressionReader:
         self.last=None
 
     def update(self,now,sample,excluded=False):
-        if sample is None or excluded:
+        if excluded:
             self.reset()
+            return None
+        if sample is None:
+            for r in self.readers:
+                if r.last is not None and now-r.last[0]>.22:r.reset()
             return None
         feats=[]
         for r,p in zip(self.readers,(sample.left,sample.right)):
-            f=r.update(now,Sample(p,None,sample.openness,sample.reach,sample.extension,sample.palm_turn) if p is not None else None)
+            if p is None:
+                if r.last is not None and now-r.last[0]>.22:r.reset()
+                continue
+            f=r.update(now,Sample(p,None,sample.openness,sample.reach,sample.extension,sample.palm_turn))
             if f is not None:feats.append(f)
         if not feats:return None
         def avg(name):return sum(getattr(f,name) for f in feats)/len(feats)
