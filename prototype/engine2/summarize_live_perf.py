@@ -17,6 +17,10 @@ def key(row,phrase=False):
     return (row.get('request_epoch' if phrase else 'epoch'),row.get('sequence'))
 
 def summarize(rows):
+    if isinstance(rows,dict) and rows.get('format')=='movato-dispatch-v1':
+        raise ValueError("This is a dispatch recording (--record), not a performance log (--log). AI/deadline/audio telemetry cannot be recovered from it.")
+    if not isinstance(rows,list) or any(not isinstance(x,dict) for x in rows):
+        raise ValueError("Expected a JSON array of live performance log events.")
     startup=[];phrases=[];inference=[];samples=[];interactions=[];last=None;pending_start=True
     config=next((x for x in rows if x.get('event')=='configuration'),{})
     modern=config.get('schema',0)>=2
@@ -132,7 +136,14 @@ def main():
     p.add_argument('log',type=Path)
     p.add_argument('--require-target',action='store_true')
     p.add_argument('--output',type=Path)
-    a=p.parse_args();result=summarize(json.loads(a.log.read_text()))
+    a=p.parse_args()
+    try:
+        if a.output and (a.output.resolve()==a.log.resolve() or
+                (a.output.exists() and a.log.exists() and a.output.samefile(a.log))):
+            raise ValueError("Summary output must not overwrite the source performance log.")
+        result=summarize(json.loads(a.log.read_text()))
+    except (ValueError,OSError) as exc:
+        p.error(str(exc))
     if a.output:
         a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(json.dumps(result,indent=2))
     print(json.dumps(result,indent=2))
