@@ -14,6 +14,11 @@ def generate_live(model,req,seed,programs,deadline,cancelled=None,*,context_mode
     if context_mode not in ('rolling','sketch'):raise ValueError('invalid context mode')
     history=sketch(req.history,req.history_seconds,v.bpm,programs,v.density) if context_mode=='sketch' else req.history
     motif=tuple(replace(n,locked=True) for n in req.theme if n.program in programs and not n.locked and n.end<=req.seconds+1e-8)
+    # In a one-bar window, reserve room for the model to answer the motif.
+    # Never truncate a subject to a single unrecognizable note.
+    if req.seconds*v.bpm/60<=4.01 and motif:
+        prefix=tuple(n for n in motif if n.end<=req.seconds*.65)
+        motif=prefix if len(prefix)>=3 else ()
     # Internal motifs are model controls, not human input. Existing empty
     # generation rejection remains in force even on a theme-return phrase.
     options=dict(locked=motif,harmony=req.harmony,harmony_programs=programs[1:3]) if motif or req.harmony else {}
