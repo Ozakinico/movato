@@ -94,6 +94,7 @@ jobs:
           OMP_NUM_THREADS: '2'
       - run: python verify_neural_audio.py auditions/neural-directed
       - run: python remix_neural.py auditions/neural-directed-hybrid.json --volume 40=100 --soundfont /usr/share/sounds/sf2/FluidR3_GM.sf2 --output auditions/neural-remix
+      - run: python benchmark_inference.py --seconds 4.444444 --seeds 42 43 --output auditions/benchmark-inference.json
       - run: python smoke_live.py
         env:
           OMP_NUM_THREADS: '2'
