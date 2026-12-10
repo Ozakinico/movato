@@ -52,3 +52,19 @@ M2実測 (fb53095): original 6.17 events/s、restricted 9.21 events/s、中央�
 実演奏のログはQで終了して保存。比較時は同じ楽器、BPM、seed、音声設定、カメラ条件で行う。固定token試験はlogit分布と速度の比較であり聴感の代替ではない。host timingはGPU転送まで含むホスト側区間であり、GPU kernel profilerではない。M2実測、長時間の発熱、音質の聴感評価は未確認。
 
 MLX API: https://ml-explore.github.io/mlx/build/html/install.html
+
+
+### M2再計測とAttention精度の問題
+
+開発002のMac実測、108 BPM、2小節、各6窓（カメラ・音声なし）:
+CPU FP32 RTF .932 / AI 2/6、MPS FP32 .824 / 4/6、MLX FP32 .654 / 4/6、MLX FP16 .567 / 5/6、MLX INT8 .849 / 3/6。INT4はtorch._dynamo初期化時のimport errorで未計測。MPSのindex_copy問題は再現せず、ただし初回のforwardで6秒超の遅延あり。
+
+固定96 token比較では CPU 16.77 token/s、MLX FP32 83.01 token/s（4.95倍）。ただしKL中央値1.852、最大5.653、Top10一致率中央値40%でparity不合格。速度のみを採用根拠にしない。
+
+原因候補: checkpointのscale_attn_by_inverse_layer_idx=trueをMLXは適用するが、transformers 4.49.0のGPT-2 SDPA dispatchは層別スケーリングをサポートしない。PyTorchの標準を明示的eagerへ変更し、MLXと学習済みcheckpoint本来の定義を比較する。以前のSDPA比較は --reference-attention sdpa で再現可能だが合格判定には使わない。実checkpointの再計測前に修正完了とみなさない。
+
+    python benchmark_backend.py --device mlx --events 32 --require-parity --output auditions/mlx-eager-parity.json
+    python benchmark_backend.py --device mlx --events 32 --reference-attention sdpa --output auditions/mlx-legacy-sdpa.json
+
+参考: https://huggingface.co/stanford-crfm/music-small-800k/blob/290d400b909bdea061c4f364826c5dadb5ad95ba/config.json
+https://github.com/huggingface/transformers/blob/v4.49.0/src/transformers/models/gpt2/modeling_gpt2.py
