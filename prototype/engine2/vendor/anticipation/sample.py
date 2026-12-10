@@ -82,27 +82,29 @@ class SlotProjection:
     """Project only legal token rows from the final GPT-2 hidden state."""
     def __init__(self,model,programs=None):
         self.model=model
-        self.enabled=(getattr(getattr(model,'config',None),'model_type',None)=='gpt2'
+        self.native=hasattr(model,'decode_logits')
+        self.enabled=self.native or (getattr(getattr(model,'config',None),'model_type',None)=='gpt2'
                       and hasattr(model,'transformer') and hasattr(model,'lm_head'))
         self.rows={};self.weights={}
         if not self.enabled:return
-        w=model.lm_head.weight
+        w=None if self.native else model.lm_head.weight
         for slot,lo,hi in ((0,TIME_OFFSET,TIME_OFFSET+MAX_TIME),(1,DUR_OFFSET,DUR_OFFSET+MAX_DUR)):
-            self.rows[slot]=torch.arange(lo,hi,device=w.device)
-            self.weights[slot]=w[lo:hi]
+            self.rows[slot]=torch.arange(lo,hi,dtype=torch.long)
+            if w is not None:self.weights[slot]=w[lo:hi]
         p=range(MAX_INSTR) if programs is None else sorted(programs)
         self.programs=tuple(p)
         ids=[NOTE_OFFSET+i*MAX_PITCH+j for i in p for j in range(MAX_PITCH)]+[REST]
-        self.rows[2]=torch.tensor(ids,device=w.device,dtype=torch.long)
-        self.weights[2]=w.index_select(0,self.rows[2])
+        self.rows[2]=torch.tensor(ids,dtype=torch.long)
+        if w is not None:self.weights[2]=w.index_select(0,self.rows[2].to(w.device))
+        self.row_ids={k:tuple(v.tolist()) for k,v in self.rows.items()}
     def compact(self,hidden,slot):
         bias=getattr(self.model.lm_head,'bias',None)
-        if bias is not None:bias=bias.index_select(0,self.rows[slot])
+        if bias is not None:bias=bias.index_select(0,self.rows[slot].to(bias.device))
         return F.linear(hidden,self.weights[slot],bias)
     def project(self,hidden,slot):
         small=self.compact(hidden,slot)
         full=small.new_full((self.model.lm_head.weight.shape[0],),-float('inf'))
-        full.scatter_(0,self.rows[slot],small)
+        full.scatter_(0,self.rows[slot].to(small.device),small)
         return full
 
 class CachedDecoder:
@@ -125,6 +127,15 @@ class CachedDecoder:
             self.stats['cache_hits']+=int(reuse)
             self.stats['input_tokens']+=len(suffix)
             self.stats['projected_rows']+=len(self.projection.rows[slot]) if fast else getattr(getattr(self.model,'config',None),'vocab_size',0)*len(suffix)
+        if hasattr(self.model,'decode_logits'):
+            rows=self.projection.row_ids[slot] if fast else None
+            logits,self.past=self.model.decode_logits(suffix,self.past if reuse else None,rows)
+            self.prefix=list(ids)
+            if fast and not compact:
+                full=logits.new_full((self.model.config.vocab_size,),-math.inf)
+                full.scatter_(0,self.projection.rows[slot],logits)
+                return full
+            return logits
         if fast:
             out=self.model.transformer(tensor,past_key_values=self.past if reuse else None,use_cache=True,return_dict=True)
             logits=(self.projection.compact if compact else self.projection.project)(out.last_hidden_state[0,-1],slot)
@@ -136,7 +147,11 @@ class CachedDecoder:
         return logits
 
 
-def add_token(model, z, tokens, top_p, current_time, debug=False, guidance=None, decoder=None, end_time=None):
+class GenerationInterrupted(Exception):
+    pass
+
+
+def add_token(model, z, tokens, top_p, current_time, debug=False, guidance=None, decoder=None, end_time=None, deadline=None, cancelled=None):
     assert len(tokens) % 3 == 0
 
     history = tokens.copy()
@@ -148,6 +163,8 @@ def add_token(model, z, tokens, top_p, current_time, debug=False, guidance=None,
     new_token = []
     with torch.no_grad():
         for i in range(3):
+            if cancelled is not None and cancelled():raise GenerationInterrupted('cancelled')
+            if deadline is not None and time.monotonic()>=deadline:raise GenerationInterrupted('deadline')
             ids = z + history + new_token
             projection=decoder.projection if decoder is not None else None
             compact=bool(projection is not None and projection.enabled and
@@ -158,6 +175,9 @@ def add_token(model, z, tokens, top_p, current_time, debug=False, guidance=None,
                 logits = model(input_tokens).logits[0,-1].clone()
             else:
                 logits = decoder.logits(ids,i,compact=compact)
+            # GPU transformer, CPU sampling: one explicit transfer avoids many
+            # tiny device kernels and unsupported MPS sampler operations.
+            if logits.device.type=='mps':logits=logits.float().cpu()
             if tick is not None:
                 decoder.stats['forward_host_seconds']+=time.perf_counter()-tick
                 tick=time.perf_counter()
@@ -184,7 +204,7 @@ def add_token(model, z, tokens, top_p, current_time, debug=False, guidance=None,
                     logits=guidance(logits,i,offset,new_token,tokens)
                 if projection is not None and projection.enabled:
                     rows=projection.rows[i]
-                    logits=logits.index_select(0,rows)
+                    logits=logits.index_select(0,rows.to(logits.device))
             if tick is not None:
                 decoder.stats['guidance_host_seconds']+=time.perf_counter()-tick
                 tick=time.perf_counter()
@@ -193,7 +213,7 @@ def add_token(model, z, tokens, top_p, current_time, debug=False, guidance=None,
             if not torch.isfinite(probs).all() or probs.sum()<=0:
                 raise RuntimeError('No valid token probability remains after constraints')
             token=torch.multinomial(probs,1)
-            token=int(rows[token].item()) if rows is not None else int(token)
+            token=int(rows[int(token.item())].item()) if rows is not None else int(token)
             if tick is not None:
                 decoder.stats['sampling_host_seconds']+=time.perf_counter()-tick
             new_token.append(token)
@@ -245,7 +265,19 @@ def generate(model, start_time, end_time, inputs=None, controls=None, top_p=1.0,
         ops.print_tokens(tokens)
 
     current_time = ops.max_time(prompt, seconds=False)
-    projection=SlotProjection(model,getattr(guidance,'programs',None)) if fast and use_cache else None
+    projection=None
+    if fast and use_cache:
+        key=getattr(guidance,'programs',None)
+        key=None if key is None else frozenset(key)
+        cache=getattr(model,'_movato_projections',None)
+        if cache is None:
+            cache={};model._movato_projections=cache
+        if key not in cache:
+            if len(cache)>=8:cache.pop(next(iter(cache)))
+            cache[key]=SlotProjection(model,key)
+        projection=cache[key]
+    if hasattr(model,'decode_logits') and not use_cache:
+        raise ValueError('MLX decoder requires use_cache=True')
     if stats is not None:stats.update(forward_calls=0,cache_hits=0,input_tokens=0,projected_rows=0,forward_host_seconds=0.,guidance_host_seconds=0.,sampling_host_seconds=0.,stop='horizon',events=0,fast=bool(projection and projection.enabled),covered_seconds=0.)
     decoder=CachedDecoder(model,projection,stats) if use_cache else None
     if debug:
@@ -283,7 +315,11 @@ def generate(model, start_time, end_time, inputs=None, controls=None, top_p=1.0,
                     # nothing more to anticipate
                     anticipated_time = math.inf
 
-            new_token = add_token(model, z, tokens, top_p, max(start_time,current_time), guidance=guidance, decoder=decoder,end_time=end_time if fast else None)
+            try:
+                new_token = add_token(model, z, tokens, top_p, max(start_time,current_time), guidance=guidance, decoder=decoder,end_time=end_time if fast else None,deadline=deadline,cancelled=cancelled)
+            except GenerationInterrupted as exc:
+                if stats is not None:stats['stop']=str(exc)
+                break
             new_time = new_token[0] - TIME_OFFSET
             if new_time >= end_time:
                 break
