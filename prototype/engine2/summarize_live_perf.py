@@ -1,38 +1,109 @@
-"""Summarize actual camera/audio live session logs; never count bridges as AI."""
+"""Evaluate actual live runs separately from logical transport benchmarks.
+
+Scheduled AI phrases are matched to completed neural requests by epoch/sequence.
+Camera features, commands and dispatch are diagnostics, not acoustic latency.
+"""
 import argparse,json,statistics,math
+from collections import Counter
 from pathlib import Path
 
+def median(values):
+    return statistics.median(values) if values else None
+
+def p95(values):
+    return sorted(values)[math.ceil(.95*len(values))-1] if values else None
+
+def key(row,phrase=False):
+    return (row.get('request_epoch' if phrase else 'epoch'),row.get('sequence'))
+
 def summarize(rows):
-    startup=[];phrases=[];inference=[];samples=[];last=None;pending_start=True
+    startup=[];phrases=[];inference=[];samples=[];interactions=[];last=None;pending_start=True
+    config=next((x for x in rows if x.get('event')=='configuration'),{})
+    modern=config.get('schema',0)>=2
+    starts=0;session_ends=[];requests={};results={};errors=[];commands=[];direct=[];interruptions=[]
     for x in rows:
-        if x.get('composer')=='neural-live':pending_start=True
+        if x.get('composer')=='neural-live':
+            pending_start=True;starts+=1
         if 'phrase' in x:
             if pending_start:
                 startup.append(x);pending_start=False
             else:phrases.append(x)
-        if 'neural_inference' in x:inference.append(x['neural_inference'])
-        if 'performance_sample' in x and x.get('state')=='PERFORMING':samples.append(x)
+        if 'neural_request' in x:requests[key(x)]=x
+        if 'neural_inference' in x:
+            inference.append(x['neural_inference'])
+            results[key(x)]=x
+        if 'performance_sample' in x and x.get('state')=='PERFORMING' and not x.get('held'):samples.append(x)
+        if 'interaction_sample' in x and not x['interaction_sample'].get('held'):interactions.append(x['interaction_sample'])
         if 'audio_flags' in x:last=x
-    rtf=[x['rtf'] for x in inference if 'rtf' in x]
-    count=len(phrases);ai=sum(x['phrase']=='model' for x in phrases)
-    stats=dict(windows=count,ai_windows=ai,ai_fraction=ai/count if count else None,
+        if 'error' in x:errors.append(x['error'])
+        if 'expression_command' in x:commands.append(x['expression_command'])
+        if 'direct' in x:direct.append(x)
+        if 'fermata' in x or 'ending' in x or x.get('event')=='reset':interruptions.append(x)
+        if x.get('event')=='session_end':session_ends.append(x)
+    ai_rows=[x for x in phrases if x['phrase']=='model']
+    # Match consumed AI results, excluding startup and speculative/unconsumed work.
+    matched=[]
+    for x in ai_rows:
+        k=key(x,True)
+        r=results.get(k)
+        if k[0] is not None and k[1] is not None and r and r.get('accepted') and k in requests:
+            matched.append((x,r['neural_inference'],requests[k]))
+    rtf=[r['rtf'] for _,r,_ in matched if 'rtf' in r] if modern else [x['rtf'] for x in inference if 'rtf' in x]
+    worker=[r['worker_seconds']/q['neural_request']['seconds'] for _,r,q in matched
+            if 'worker_seconds' in r and q['neural_request']['seconds']>0]
+    count=len(phrases);ai=len(ai_rows)
+    track=[bool(x.get('tracked')) for x in interactions]
+    fields=('energy','register','density','flow','articulation','tension','presence','bpm')
+    ranges={}
+    for name in fields:
+        vals=[x['intent'][name] for x in interactions if name in x.get('intent',{}) and x.get('tracked')]
+        if vals:ranges[name]={'min':min(vals),'max':max(vals),'range':max(vals)-min(vals)}
+    drift={name:median([abs(x['intent_delta'][name]) for x in ai_rows if name in (x.get('intent_delta') or {})]) for name in fields}
+    music=[x['scheduled_music'] for x in ai_rows if x.get('scheduled_music',{}).get('notes',0)>0]
+    programs=Counter()
+    for m in music:programs.update(m['programs'])
+    total=sum(programs.values())
+    delays=[1000*x['delay'] for x in direct if 'delay' in x]
+    margins=[r.get('deadline_margin_seconds') for _,r,_ in matched if r.get('deadline_margin_seconds') is not None]
+    lead=[x['origin']-q['time'] for x,_,q in matched if 'origin' in x and 'time' in q]
+    stats=dict(schema=2 if modern else 1,preset=config.get('preset'),configuration=config,
+        windows=count,ai_windows=ai,ai_fraction=ai/count if count else None,
         bridge_windows=sum(x['phrase']=='bridge' for x in phrases),
         fallback_windows=sum(x['phrase']=='fallback' for x in phrases),
-        startup_sources=[x['phrase'] for x in startup],
-        inference_windows=len(inference),
-        median_rtf=statistics.median(rtf) if rtf else None,
-        p95_rtf=sorted(rtf)[math.ceil(.95*len(rtf))-1] if rtf else None,
+        startup_sources=[x['phrase'] for x in startup],sessions=starts,
+        inference_windows=len(inference),matched_ai_windows=len(matched),
+        median_rtf=median(rtf),p95_rtf=p95(rtf),worker_median_rtf=median(worker),worker_p95_rtf=p95(worker),
         deadline_misses=sum(not x.get('deadline_met',False) for x in inference),
+        min_matched_deadline_margin_seconds=min(margins) if margins else None,
+        rejected_reasons=dict(Counter(x.get('planner_reason','unknown') for x in phrases if x['phrase']!='model')),
+        completion_reasons=dict(Counter(x.get('completion_reason','unknown') for x in results.values())),
         audio_flags=last.get('audio_flags') if last else None,
         late_events=last.get('late_events') if last else None,
         callback_peak=max((x.get('callback_peak',0.) for x in rows),default=0.),
-        camera_enabled=any(x.get('camera') is not None for x in rows if 'camera' in x),
-        frame_samples=len(samples),
-        median_fps=statistics.median([x['performance_sample']['fps'] for x in samples if x['performance_sample']['fps'] is not None]) if any(x['performance_sample']['fps'] is not None for x in samples) else None,
-        max_frame_p95_ms=max((x['performance_sample']['frame_p95_ms'] for x in samples),default=None))
-    stats['target_met']=(count>=100 and ai/count>=.99 and len(rtf)>=ai and
-        stats['median_rtf'] is not None and stats['median_rtf']<=.3 and
+        camera_enabled=any(x.get('camera') is not None and not x.get('keyboard',False) for x in rows if 'camera' in x),
+        frame_samples=len(samples),median_fps=median([x['performance_sample']['fps'] for x in samples if x['performance_sample']['fps'] is not None]),
+        max_frame_p95_ms=max((x['performance_sample']['frame_p95_ms'] for x in samples),default=None),
+        tracking_samples=len(track),tracking_fraction=sum(track)/len(track) if track else None,
+        motion_feature_samples=sum(x.get('features') is not None for x in interactions),
+        intent_ranges=ranges,median_absolute_intent_delta=drift,request_to_phrase_median_seconds=median(lead),
+        profile_crossings=sum(bool((x.get('intent_delta') or {}).get('profile_changed')) for x in ai_rows),
+        scheduled_ai_music=dict(notes=total,programs=dict(programs),
+            dominant_share=max(programs.values(),default=0)/total if total else None,
+            single_program_fraction=sum(len(m['programs'])==1 for m in music)/len(music) if music else None,
+            short_note_fraction=sum(m['short_note_fraction']*m['notes'] for m in music)/total if total else None),
+        expression_commands=len(commands),cc11_range=[min(x['cc11'] for x in commands),max(x['cc11'] for x in commands)] if commands else None,
+        direct_commands=len(direct),quantized_direct_schedule_delay_median_ms=median(delays),
+        quantized_direct_schedule_delay_p95_ms=p95(delays),interruptions=len(interruptions),
+        errors=errors,trial_finished=any(x.get('trial_finished') for x in session_ends),
+        limitation='scheduled phrases, control observations and audio callback telemetry; not acoustic measurement or listening verdict')
+    common=(count>=100 and ai/count>=.99 and stats['median_rtf'] is not None and stats['median_rtf']<=.3 and
         stats['camera_enabled'] and bool(samples) and stats['audio_flags']==0 and stats['late_events']==0 and stats['callback_peak']<1.)
+    # Old logs cannot prove matching or completion; retain diagnostic values only.
+    stats['target_met']=bool(common and modern and len(matched)==ai and len({key(x,True) for x in ai_rows})==ai
+        and len(worker)==ai and len(rtf)==ai and stats['worker_median_rtf']<=.3
+        and all(r.get('deadline_met') for _,r,_ in matched)
+        and not errors and starts==1 and not interruptions and stats['trial_finished']
+        and bool(track) and any(track) and bool(stats['motion_feature_samples']))
     return stats
 
 def main():
