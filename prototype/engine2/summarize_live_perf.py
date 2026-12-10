@@ -114,7 +114,9 @@ def summarize(rows):
         summary['same_task_ai_phrases']=len(same) if paired_count else None
         summary['same_task_median_pitch']=median([x['mean_pitch'] for x in same if x.get('mean_pitch') is not None])
         summary['same_task_median_notes_per_second']=median([x['notes_per_second'] for x in same if x.get('notes_per_second') is not None])
+    seeds=[x.get('seed') for x in rows if x.get('composer')=='neural-live']
     stats=dict(schema=2 if modern else 1,preset=config.get('preset'),configuration=config,
+        performance_seed=seeds[0] if len(seeds)==1 else None,
         windows=count,ai_windows=ai,ai_fraction=ai/count if count else None,
         bridge_windows=sum(x['phrase']=='bridge' for x in phrases),
         fallback_windows=sum(x['phrase']=='fallback' for x in phrases),
