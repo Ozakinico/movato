@@ -109,6 +109,7 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument('--preset',choices=('adaptive-shape-m2',),help='validated neural benchmark configuration for live trials')
     p.add_argument('--continuous-intent',action='store_true',help='allow small profile crossings without discarding neural phrases')
+    p.add_argument('--responsive-requests',action='store_true',help='experimental: delay submission using measured inference margin')
     p.add_argument('--guided-trial',action='store_true',help='show movement tasks during a bounded camera trial')
     p.add_argument('--trial-windows',type=int,default=0,help='auto finish after this many sustained scheduled phrases')
     p.add_argument("--soundfont",type=Path)
@@ -161,6 +162,7 @@ def main():
     p.add_argument("--log",type=Path,default=Path("auditions/live.json"))
     a=parse_live_args(p)
     if a.trial_windows<0:p.error('--trial-windows must be nonnegative')
+    if a.responsive_requests and not a.neural_live:p.error('--responsive-requests requires neural live')
     if a.guided_trial and (a.keyboard or a.trial_windows<8):p.error('--guided-trial requires a camera and at least 8 trial windows')
     if a.speculative_duration and (a.device!='mlx' or a.mlx_cache!='block'):p.error('speculation requires MLX block cache')
     if not 0<=a.role_mix<=1 or not 0<=a.phrase_shape<=4:p.error('invalid adaptive guide')
@@ -255,7 +257,7 @@ def main():
             from models import Anticipatory
             loading=worker.submit(Anticipatory,a.device,None,a.offline,a.ai_threads,a.precision,a.bits,mlx_cache=a.mlx_cache,mlx_fused=a.mlx_fused,mlx_quant_scope=a.mlx_quant_scope)
         with LiveAudio(a.soundfont,audio_programs,a.rate,a.block,quality=a.quality,patches=patches,sfizz_lib=a.sfizz_lib,max_sfz=a.max_sfz,recorder=recorder) as audio:
-            log.append({"event":"configuration","schema":2,"preset":a.preset,"continuous_intent":a.continuous_intent,"free_generated_timing":a.free_generated_timing,"keyboard":a.keyboard,"bars":a.bars,"ensemble":a.ensemble,"programs":list(a.programs),"trial_windows":a.trial_windows,"guided_trial":a.guided_trial,"device":a.device,"precision":a.precision,"mlx_cache":a.mlx_cache,"mlx_fused":a.mlx_fused,"mlx_quant_scope":a.mlx_quant_scope,"context_mode":a.context_mode,"role_balance":a.role_balance,"role_mix":a.role_mix,"phrase_shape":a.phrase_shape,"speculative":a.speculative_duration,"bits":a.bits,"camera":a.camera,"camera_name":camera_device.name if camera_device else None,"camera_backend":camera_device.backend if camera_device else None,"motion":a.motion,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"tempo_mode":a.tempo_mode,"drums":a.drums,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
+            log.append({"event":"configuration","schema":2,"preset":a.preset,"continuous_intent":a.continuous_intent,"free_generated_timing":a.free_generated_timing,"keyboard":a.keyboard,"bars":a.bars,"ensemble":a.ensemble,"programs":list(a.programs),"trial_windows":a.trial_windows,"guided_trial":a.guided_trial,"responsive_requests":a.responsive_requests,"device":a.device,"precision":a.precision,"mlx_cache":a.mlx_cache,"mlx_fused":a.mlx_fused,"mlx_quant_scope":a.mlx_quant_scope,"context_mode":a.context_mode,"role_balance":a.role_balance,"role_mix":a.role_mix,"phrase_shape":a.phrase_shape,"speculative":a.speculative_duration,"bits":a.bits,"camera":a.camera,"camera_name":camera_device.name if camera_device else None,"camera_backend":camera_device.backend if camera_device else None,"motion":a.motion,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"tempo_mode":a.tempo_mode,"drums":a.drums,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
             session=Session(controller,planner,director,expression,ending,audio,patches,log.append)
             while True:
                 hits=[]
@@ -414,11 +416,13 @@ def main():
                         else:notes=result
                         accepted=planner.complete(pending_req,notes)
                         if a.neural_live:
+                            budget.observe_inference(stats.get('worker_seconds',0.),pending_req.seconds,accepted and stats.get('deadline_met',False))
                             log.append({'neural_inference':stats,'time':now,'sequence':pending_req.sequence,'epoch':pending_req.epoch,
                                 'accepted':accepted,'completion_reason':planner.last_complete_reason})
                         model_status="model ready" if accepted else "model result discarded"
                     except Exception as exc:
                         planner.fail(pending_req)
+                        budget.reset_inference()
                         retry_at=time.monotonic()+2.
                         model_status="MODEL GENERATION FAILED"
                         log.append({"error":repr(exc),"time":now,"epoch":pending_req.epoch,"sequence":pending_req.sequence})
@@ -489,6 +493,7 @@ def main():
                         trial_count=0
                         trial_finished=False
                         trial_cue=None
+                        budget.reset_inference()
                         log.append({'epoch':planner.epoch,'time':now,'composer':'neural-live' if a.neural_live else 'legacy' if a.legacy_composer else 'coherent','seed':performance_seed,'bpm':controller.intent.bpm,'tonal':composer.tonal()})
                     planner.advance(now,director)
                     lookahead=budget.lookahead(audio.schedule_lead()) if a.neural_live else min(.32,max(.24,audio.schedule_lead()+.12))
@@ -500,6 +505,7 @@ def main():
                             if phrase.source=='model':
                                 notes=phrase.notes
                             else:
+                                if planner.last_take_reason=='not_ready':budget.reset_inference()
                                 notes=bridge(prior,phrase.intent,planner.bars,a.programs)
                                 if notes:phrase=replace(phrase,source='bridge')
                                 else:notes=composer.compose(phrase.intent,planner.bars,())
@@ -554,7 +560,10 @@ def main():
                         trial_finished=True
                     if not trial_finished and model is not None and future is None and time.monotonic()>=retry_at:
                         # Do not launch work for a boundary already too close.
-                        req=planner.request(controller.intent,forecast=a.neural_live,now=now) if not a.neural_live or planner.boundary-now>lookahead+.12 else None
+                        remaining=planner.boundary-now
+                        request_lead=budget.request_lead(planner.duration(controller.intent),lookahead) if a.responsive_requests else None
+                        within_request_window=request_lead is None or remaining<=request_lead
+                        req=planner.request(controller.intent,forecast=a.neural_live,now=now) if not a.neural_live or (remaining>lookahead+.12 and within_request_window) else None
                         if req is not None:
                             theme=director.recall(req.intent,req.seconds)
                             key=director.tonal() if a.legacy_composer or a.neural_live else composer.tonal()
@@ -562,7 +571,7 @@ def main():
                             planner.pending=req
                             pending_req=req
                             if a.neural_live:
-                                log.append({'neural_request':{'intent':intent_snapshot(req.intent),'seconds':req.seconds,'target':req.target,'history_notes':len(req.history),'deadline':req.target-lookahead},'epoch':req.epoch,'sequence':req.sequence,'time':now})
+                                log.append({'neural_request':{'intent':intent_snapshot(req.intent),'seconds':req.seconds,'target':req.target,'history_notes':len(req.history),'deadline':req.target-lookahead,'planned_request_lead':request_lead},'epoch':req.epoch,'sequence':req.sequence,'time':now})
                                 epoch=req.epoch
                                 future=worker.submit(generate_live,model,req,(performance_seed+req.sequence)%2**32,tuple(a.programs),req.target-lookahead,lambda epoch=epoch,target=req.target:planner.epoch!=epoch or planner.boundary is None or abs(planner.boundary-target)>.12,context_mode=a.context_mode,balance=a.role_balance,role_mix=a.role_mix,phrase_shape=a.phrase_shape,speculative=a.speculative_duration)
                             else:future=worker.submit(generate if a.legacy_composer else generate_ideas,model,req,(performance_seed+req.sequence)%2**32,tuple(a.programs))
@@ -635,6 +644,7 @@ def main():
                     trial_count=0
                     trial_finished=False
                     trial_cue=None
+                    budget.reset_inference()
                     log.append({'event':'reset','time':now,'epoch':planner.epoch})
                     direct_hold_until=hold_until=-1.
                     session.reset()
