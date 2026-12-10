@@ -79,3 +79,28 @@ class MotionExpressionTests(unittest.TestCase):
             v=follower.update(t,v,features)
         self.assertIsNotNone(features)
         self.assertNotEqual(v.articulation,.5)
+
+    def test_independent_arm_survives_other_arm_dropout(self):
+        from motion_expression import IndependentExpressionReader,ExpressiveIntentFollower
+        r=IndependentExpressionReader();follow=ExpressiveIntentFollower();v=Intent()
+        for i in range(20):
+            now=i*.04
+            f=r.update(now,Sample((-.8,.1+.2*math.sin(i*.2)),(.8,.1) if i%2==0 else None))
+            v=follow.update(now,v,f)
+        self.assertIsNotNone(f)
+        self.assertIsNone(f.spread)
+        self.assertNotEqual(v.energy,.45)
+        self.assertIsNone(r.update(.80,None))
+        self.assertIsNotNone(r.update(.84,Sample((-.8,.2),None)))
+        saved=v
+        self.assertEqual(follow.update(.88,v,None),saved)
+        self.assertIsNone(r.update(1.2,Sample((-.8,.2),None)))
+
+    def test_relaxed_expression_does_not_change_strict_gesture_threshold(self):
+        from types import SimpleNamespace
+        lm=[SimpleNamespace(x=0.,y=0.,visibility=0.) for _ in range(33)]
+        for i,x,y,v in ((11,.3,.3,.8),(12,.5,.3,.8),(15,.2,.5,.55)):
+            lm[i]=SimpleNamespace(x=x,y=y,visibility=v)
+        self.assertIsNone(body_sample(lm,1.5,{},allow_partial=True))
+        f=body_sample(lm,1.5,{},allow_partial=True,shoulder_visibility=.6,wrist_visibility=.5)
+        self.assertIsNotNone(f.left);self.assertIsNone(f.right)
