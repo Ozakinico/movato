@@ -58,3 +58,16 @@ class LiveBudgetTests(unittest.TestCase):
         self.assertEqual(trial_task(1,100),TRIAL_TASKS[0])
         self.assertEqual(trial_task(100,100),TRIAL_TASKS[-1])
         self.assertEqual([trial_task(i,8) for i in range(1,9)],list(TRIAL_TASKS))
+
+    def test_responsive_request_lead_is_conservative_and_resets_on_failure(self):
+        b=LiveBudget()
+        self.assertIsNone(b.request_lead(4.,.32))
+        for _ in range(7):b.observe_inference(.9,4.,True)
+        self.assertIsNone(b.request_lead(4.,.32))
+        b.observe_inference(1.2,4.,True)
+        self.assertGreaterEqual(b.request_lead(4.,.32),.32+.65*4+.12)
+        self.assertLess(b.request_lead(4.,.32),4.)
+        b.observe_inference(3.7,4.,True)
+        self.assertGreater(b.request_lead(4.,.32),4.)
+        b.observe_inference(4.,4.,False)
+        self.assertIsNone(b.request_lead(4.,.32))
