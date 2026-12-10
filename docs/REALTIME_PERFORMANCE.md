@@ -68,3 +68,22 @@ CPU FP32 RTF .932 / AI 2/6、MPS FP32 .824 / 4/6、MLX FP32 .654 / 4/6、MLX FP1
 
 参考: https://huggingface.co/stanford-crfm/music-small-800k/blob/290d400b909bdea061c4f364826c5dadb5ad95ba/config.json
 https://github.com/huggingface/transformers/blob/v4.49.0/src/transformers/models/gpt2/modeling_gpt2.py
+
+
+### Eager基準での実機parity再計測（M2、2026-12-10）
+
+FP32固定96 token: eager 30.93 token/s、MLX 120.65 token/s（3.90倍）、KL中央値0、最大3.049e-7、Top10一致率中央値100%。このtraceではparity合格。FP16/量子化のparityおよび聴感は別途評価。
+
+MLX FP16連続6窓: RTF中央値.6632、中央値2.948秒、AI採用5/6。前回と同じ43イベントの窓は1.625→1.126秒、80イベントの窓は3.932→2.084秒。後半は100–146イベントに増加。第4窓は3.70秒分の生成でdeadline超過。生成密度差があるためRTFだけで推論速度を評価しない。
+
+追加実験: MLX KV cacheを128 token単位で確保し、既存bufferにslice書き込みするblock方式を追加。実際の有効prefixのみAttentionに渡す。従来concatは既定のまま保持し、--mlx-cache blockで比較する。まだ実機でparity/高速化未確認。MLX公式KV cache guide: https://ml-explore.github.io/mlx/build/html/usage/kv_cache.html
+
+長い履歴で固定token比較（128イベントprefill後、96イベント=288 token生成）:
+    python benchmark_backend.py --device mlx --precision float16 --prefix-events 128 --events 96 --output auditions/mlx-concat-fp16-long.json
+    python benchmark_backend.py --device mlx --mlx-cache block --prefix-events 128 --events 96 --require-parity --output auditions/mlx-block-fp32-long.json
+    python benchmark_backend.py --device mlx --mlx-cache block --precision float16 --prefix-events 128 --events 96 --output auditions/mlx-block-fp16-long.json
+
+FP16は同じ数値基準で診断し、parityを満たすか確認後に実演奏・聴感を比較する。prefix prefill時間は固定tokenの速度集計から除く。連続生成の実時間はprefillを含む。
+    python benchmark_live_neural.py --device mlx --precision float16 --mlx-cache block --windows 6 --output auditions/mlx-block-fp16-live.json
+
+目標RTF .3、採用率99%以上は維持。100イベントを2小節で生成する場合、約301 forward / 1.333秒 = 226 forward/sが必要（prefill等を含む）。履歴圧縮や音数制限は今回導入しない。
