@@ -18,7 +18,7 @@ from motion import MotionTracker,EndingGesture
 from composition import Director,weave_theme
 from session import Session
 from orchestration import orchestrate
-from motion_expression import ExpressionReader,IntentFollower,body_sample,expression_blocked
+from motion_expression import ExpressionReader,IntentFollower,IndependentExpressionReader,ExpressiveIntentFollower,body_sample,expression_blocked
 from camera import scan,discover,choose,open_selected
 from camera_names import backend_name,ascii_name,title
 from transport import ConductorClock,FermataGesture
@@ -31,6 +31,7 @@ from guide import draw_targets,panel
 from startup import CountStroke,ready_pose,count_point
 from coherent import Composer
 from live_preset import parse_live_args,intent_snapshot,intent_delta,musical_metrics,trial_task
+from live_music import expressive_render
 
 # Preserve and reuse ONLY the motion probe and fallback from movato, not melo.
 PHASE1=Path(__file__).resolve().parent.parent/"phase1"
@@ -107,8 +108,13 @@ def generate_ideas(model,req,seed,programs):
 
 def main():
     p=argparse.ArgumentParser()
-    p.add_argument('--preset',choices=('adaptive-shape-m2',),help='validated neural benchmark configuration for live trials')
+    p.add_argument('--preset',choices=('adaptive-shape-m2','expressive-m2'),help='validated baseline or experimental expressive live configuration')
     p.add_argument('--continuous-intent',action='store_true',help='allow small profile crossings without discarding neural phrases')
+    p.add_argument('--independent-expression',action='store_true')
+    p.add_argument('--preload-sf2',action='store_true')
+    p.add_argument('--expressive-render',action='store_true')
+    p.add_argument('--thematic-live',action='store_true')
+    p.add_argument('--responsive-floor',type=float,default=.65)
     p.add_argument('--responsive-requests',action='store_true',help='experimental: delay submission using measured inference margin')
     p.add_argument('--guided-trial',action='store_true',help='show movement tasks during a bounded camera trial')
     p.add_argument('--trial-windows',type=int,default=0,help='auto finish after this many sustained scheduled phrases')
@@ -166,6 +172,8 @@ def main():
     except ValueError as exc:
         p.error(str(exc))
     if a.trial_windows<0:p.error('--trial-windows must be nonnegative')
+    if not .25<=a.responsive_floor<=1:p.error('responsive floor must be .25–1')
+    if (a.thematic_live or a.expressive_render) and not a.neural_live:p.error('expressive neural options require neural live')
     if a.responsive_requests and not a.neural_live:p.error('--responsive-requests requires neural live')
     if a.guided_trial and (a.keyboard or a.trial_windows<8):p.error('--guided-trial requires a camera and at least 8 trial windows')
     if a.guided_trial and a.tempo_mode!='fixed':p.error('--guided-trial requires fixed tempo')
@@ -217,8 +225,9 @@ def main():
     hand_count=0
     from motion import PinchGate
     pinch_gate=PinchGate()
-    motion_reader=ExpressionReader(a.motion_sensitivity)
-    follower=IntentFollower()
+    reader_cls=IndependentExpressionReader if a.independent_expression else ExpressionReader
+    motion_reader=reader_cls(a.motion_sensitivity)
+    follower=ExpressiveIntentFollower() if a.independent_expression else IntentFollower()
     last_motion_state=None
     tracking_ok=False
     last_drum=None
@@ -261,8 +270,8 @@ def main():
         if not a.fallback_only:
             from models import Anticipatory
             loading=worker.submit(Anticipatory,a.device,None,a.offline,a.ai_threads,a.precision,a.bits,mlx_cache=a.mlx_cache,mlx_fused=a.mlx_fused,mlx_quant_scope=a.mlx_quant_scope)
-        with LiveAudio(a.soundfont,audio_programs,a.rate,a.block,quality=a.quality,patches=patches,sfizz_lib=a.sfizz_lib,max_sfz=a.max_sfz,recorder=recorder) as audio:
-            log.append({"event":"configuration","schema":2,"preset":a.preset,"continuous_intent":a.continuous_intent,"free_generated_timing":a.free_generated_timing,"keyboard":a.keyboard,"bars":a.bars,"bpm":a.bpm,"ensemble":a.ensemble,"programs":list(a.programs),"trial_windows":a.trial_windows,"guided_trial":a.guided_trial,"responsive_requests":a.responsive_requests,"device":a.device,"precision":a.precision,"mlx_cache":a.mlx_cache,"mlx_fused":a.mlx_fused,"mlx_quant_scope":a.mlx_quant_scope,"context_mode":a.context_mode,"role_balance":a.role_balance,"role_mix":a.role_mix,"phrase_shape":a.phrase_shape,"speculative":a.speculative_duration,"bits":a.bits,"camera":a.camera,"camera_name":camera_device.name if camera_device else None,"camera_backend":camera_device.backend if camera_device else None,"motion":a.motion,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"tempo_mode":a.tempo_mode,"drums":a.drums,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
+        with LiveAudio(a.soundfont,audio_programs,a.rate,a.block,quality=a.quality,patches=patches,sfizz_lib=a.sfizz_lib,max_sfz=a.max_sfz,recorder=recorder,preload_sf2=a.preload_sf2) as audio:
+            log.append({"event":"configuration","schema":2,"preset":a.preset,"continuous_intent":a.continuous_intent,"free_generated_timing":a.free_generated_timing,"keyboard":a.keyboard,"bars":a.bars,"bpm":a.bpm,"ensemble":a.ensemble,"programs":list(a.programs),"trial_windows":a.trial_windows,"guided_trial":a.guided_trial,"responsive_requests":a.responsive_requests,"responsive_floor":a.responsive_floor,"independent_expression":a.independent_expression,"preload_sf2":a.preload_sf2,"expressive_render":a.expressive_render,"thematic_live":a.thematic_live,"audio_block":a.block,"audio_rate":a.rate,"device":a.device,"precision":a.precision,"mlx_cache":a.mlx_cache,"mlx_fused":a.mlx_fused,"mlx_quant_scope":a.mlx_quant_scope,"context_mode":a.context_mode,"role_balance":a.role_balance,"role_mix":a.role_mix,"phrase_shape":a.phrase_shape,"speculative":a.speculative_duration,"bits":a.bits,"camera":a.camera,"camera_name":camera_device.name if camera_device else None,"camera_backend":camera_device.backend if camera_device else None,"motion":a.motion,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"tempo_mode":a.tempo_mode,"drums":a.drums,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
             session=Session(controller,planner,director,expression,ending,audio,patches,log.append)
             while True:
                 hits=[]
@@ -271,6 +280,8 @@ def main():
                 ready=False
                 auto_melody=False
                 motion_sample=None
+                expression_sample=None
+                strict_tracking=False
                 lm=None
                 features=None
                 blocked=False
@@ -300,7 +311,9 @@ def main():
                     lm=lm_result.pose_landmarks.landmark if lm_result.pose_landmarks else None
                     motion_sample=body_sample(lm,image.shape[1]/image.shape[0],hands,allow_partial=True)
                     tracked=motion_sample is not None
-                    tracking_ok=tracked
+                    strict_tracking=tracked
+                    expression_sample=body_sample(lm,image.shape[1]/image.shape[0],hands,allow_partial=True,shoulder_visibility=.60,wrist_visibility=.50) if a.independent_expression else motion_sample
+                    tracking_ok=expression_sample is not None
                     ready=gate=False
                     spread,height=controller.intent.energy,controller.intent.register
                     if tracked:
@@ -359,8 +372,9 @@ def main():
                         pinch_gate.reset()
                         conductor.reset()
                         fermata.update(now,None,None)
-                        motion_reader.reset()
-                        follower.reset()
+                        if not a.independent_expression:
+                            motion_reader.reset()
+                            follower.reset()
                     if not a.guided_trial and not tracked and controller.state in ("PERFORMING","ENDING"):
                         gesture=ending.update(now,False,0.,0.,0.)
                     if calibration.active:
@@ -374,7 +388,7 @@ def main():
                             if success:
                                 a.motion_sensitivity=gain
                                 count_stroke=CountStroke(gain)
-                                motion_reader=ExpressionReader(gain)
+                                motion_reader=reader_cls(gain)
                             log.append({'calibration_success':success,'sensitivity':a.motion_sensitivity})
                             print('Calibration', 'OK' if success else 'insufficient movement', a.motion_sensitivity)
                     elif session.rearm_block and tracked and motion_sample.left is not None and motion_sample.right is not None and not ready:
@@ -385,20 +399,20 @@ def main():
                         if not a.basic_expression and controller.state=='PERFORMING':
                             # Keep observing smooth trajectories through regular conducting.
                             # Direct strokes briefly freeze intent, not the feature history.
-                            features=motion_reader.update(now,motion_sample,excluded=bool(gesture) or auto_melody)
+                            features=motion_reader.update(now,expression_sample,excluded=bool(gesture) or auto_melody)
                             blocked=expression_blocked(now,direct_hold_until,gesture,auto_melody)
                             controller.intent=follower.update(now,controller.intent,None if blocked else features)
                     image=cv2.flip(image,1)
                 now=time.monotonic()
                 budget.observe(now)
                 if now>=interaction_at and controller.state=='PERFORMING':
-                    log.append({'interaction_sample':{'tracked':tracking_ok,'held':session.held,'intent':intent_snapshot(controller.intent),
+                    log.append({'interaction_sample':{'tracked':tracking_ok,'strict_tracked':strict_tracking,'visible_arms':sum(p is not None for p in (expression_sample.left,expression_sample.right)) if expression_sample else 0,'held':session.held,'intent':intent_snapshot(controller.intent),
                         'features':vars(features) if features is not None else None,'expression_blocked':blocked,'trial_task':trial_cue[0] if trial_cue else None},'time':now,'epoch':planner.epoch})
                     interaction_at=now+.2
                 if now>=telemetry_at:
                     log.append({'performance_sample':budget.telemetry(),'time':now,
                         'state':controller.state,'held':session.held,'tracked':tracking_ok,'audio_flags':audio.flags,'late_events':audio.scheduler.late,
-                        'callback_load':audio.callback_load,'callback_peak':audio.callback_peak})
+                        'callback_load':audio.callback_load,'callback_peak':audio.callback_peak,**audio.callback_diagnostics()})
                     telemetry_at=now+1.
                 if hold_action=='hold' and not gesture:
                     if not session.hold(now,'gesture'): fermata.reset()
@@ -536,7 +550,11 @@ def main():
                                 phrase=replace(phrase,source='fallback',request=None)
                             director.key=composer.tonal()
                             phrase=replace(phrase,request=None)
-                        raw_metrics=musical_metrics(notes,phrase.seconds)
+                        raw_metrics=musical_metrics(notes,phrase.seconds,a.programs)
+                        render_edits={}
+                        if a.expressive_render and phrase.source=='model':
+                            notes,render_edits=expressive_render(notes,a.programs,phrase.intent,phrase.seconds,section=director.state,
+                                harmony=phrase.request.harmony if phrase.request else (),theme=phrase.request.theme if phrase.request else ())
                         if not a.free_generated_timing:
                             notes=align_generated(notes,phrase)
                         played=plan_playing(notes,phrase.intent,patches,approximate=not a.neural_live)
@@ -560,7 +578,7 @@ def main():
                             "request_epoch":phrase.request.epoch if phrase.request else None,"planner_reason":planner.last_take_reason,
                             "requested_intent":intent_snapshot(phrase.request.intent) if phrase.request else None,
                             "intent_delta":intent_delta(phrase.request.intent,phrase.intent) if phrase.request else None,
-                            "raw_music":raw_metrics,"scheduled_music":musical_metrics(tuple(x.note for x in played),phrase.seconds),"origin":phrase.origin,"time":now,
+                            "raw_music":raw_metrics,"render_edits":render_edits,"scheduled_music":musical_metrics(tuple(x.note for x in played),phrase.seconds,a.programs),"origin":phrase.origin,"time":now,
                             "seconds":phrase.seconds,"epoch":planner.epoch,"lookahead":lookahead,"intent":vars(phrase.intent),"notes":len(played),
                             "articulations":dict(Counter(x.style for x in played)), "form":director.state,"tonal":director.tonal(),"theme_return":bool(theme or (phrase.request and phrase.request.theme))})
                     if a.trial_windows and trial_count>=a.trial_windows+1:
@@ -568,13 +586,13 @@ def main():
                     if not trial_finished and model is not None and future is None and time.monotonic()>=retry_at:
                         # Do not launch work for a boundary already too close.
                         remaining=planner.boundary-now
-                        request_lead=budget.request_lead(planner.duration(controller.intent),lookahead) if a.responsive_requests else None
+                        request_lead=budget.request_lead(planner.duration(controller.intent),lookahead,floor=a.responsive_floor) if a.responsive_requests else None
                         within_request_window=request_lead is None or remaining<=request_lead
                         req=planner.request(controller.intent,forecast=a.neural_live,now=now) if not a.neural_live or (remaining>lookahead+.12 and within_request_window) else None
                         if req is not None:
                             theme=director.recall(req.intent,req.seconds)
                             key=director.tonal() if a.legacy_composer or a.neural_live else composer.tonal()
-                            req=replace(req,theme=theme if a.legacy_composer else (),tonal=key,harmony=plan_harmony(key,req.history,theme,req.intent,req.seconds,a.programs) if a.legacy_composer else ())
+                            req=replace(req,theme=theme if a.legacy_composer or a.thematic_live else (),tonal=key,harmony=plan_harmony(key,req.history,theme,req.intent,req.seconds,a.programs) if a.legacy_composer or a.thematic_live else ())
                             planner.pending=req
                             pending_req=req
                             if a.neural_live:
@@ -624,7 +642,7 @@ def main():
                 key=cv2.waitKey(1)&255
                 completed_trial=trial_finished and not session.held and planner.boundary is not None and now>=planner.boundary+max(.05,audio.schedule_lead())
                 if key in (ord("q"),27) or completed_trial:
-                    log.append({"event":"session_end","trial_finished":completed_trial,"time":now,"audio_flags":audio.flags,"callback_peak":audio.callback_peak,"audio_peak":audio.synth.peak,"clipped_blocks":audio.synth.clipped_blocks,"articulation_switches":audio.synth.switches,"deferred_switches":audio.synth.deferred_switches,"late_events":audio.scheduler.late})
+                    log.append({"event":"session_end","trial_finished":completed_trial,"time":now,"audio_flags":audio.flags,"callback_peak":audio.callback_peak,**audio.callback_diagnostics(),"audio_peak":audio.synth.peak,"clipped_blocks":audio.synth.clipped_blocks,"articulation_switches":audio.synth.switches,"deferred_switches":audio.synth.deferred_switches,"late_events":audio.scheduler.late})
                     break
                 if key==ord("z"): a.debug_ui=not a.debug_ui
                 if not a.guided_trial and key==ord("t") and controller.state=="STANDBY":
