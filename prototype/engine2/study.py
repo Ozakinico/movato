@@ -89,7 +89,7 @@ def main():
             if not a.soundfont.is_file():raise ValueError('SoundFont does not exist')
             write_new(base/'ratings.json',d)
             for k in d['order']:
-                args=['python','live.py','--preset',CONDITIONS[k],'--performance-ui','--guided-trial',
+                args=['python','live.py','--preset',CONDITIONS[k],'--performance-ui','--guided-trial','--protect-output',
                       '--bpm',str(a.bpm),'--seed',str(a.seed),'--trial-windows',str(a.windows),
                       '--soundfont',str(a.soundfont),'--log',str(base/(k+'-perf.json')),'--record',str(base/k)]
                 print(shlex.join(args))
