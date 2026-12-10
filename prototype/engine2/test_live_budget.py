@@ -71,3 +71,30 @@ class LiveBudgetTests(unittest.TestCase):
         self.assertGreater(b.request_lead(4.,.32),4.)
         b.observe_inference(4.,4.,False)
         self.assertIsNone(b.request_lead(4.,.32))
+
+    def test_recording_output_paths_cannot_overwrite_log(self):
+        from recording import recording_paths,validate_output_paths
+        from pathlib import Path
+        from tempfile import TemporaryDirectory
+        with TemporaryDirectory() as tmp:
+            base=Path(tmp)/'trial'
+            dispatch,midi=recording_paths(base)
+            self.assertEqual(dispatch,base.with_suffix('.json'))
+            self.assertEqual(midi,base.with_suffix('.mid'))
+            for path in (dispatch,midi):
+                with self.assertRaisesRegex(ValueError,'overlap'):
+                    validate_output_paths(path,base)
+            validate_output_paths(Path(tmp)/'trial-perf.json',base)
+            validate_output_paths(dispatch,None)
+            dispatch.write_text('keep')
+            alias=Path(tmp)/'alias.json'
+            alias.symlink_to(dispatch)
+            with self.assertRaisesRegex(ValueError,'overlap'):
+                validate_output_paths(alias,base)
+            self.assertEqual(dispatch.read_text(),'keep')
+
+    def test_dispatch_recording_is_not_a_performance_log(self):
+        with self.assertRaisesRegex(ValueError,'dispatch recording'):
+            summarize({'format':'movato-dispatch-v1','notes':[],'controls':[]})
+        with self.assertRaisesRegex(ValueError,'JSON array'):
+            summarize(['invalid'])
