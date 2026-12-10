@@ -59,3 +59,20 @@ def trial_task(window,total):
     if window<=0:return 'startup','Prepare to perform'
     index=min(len(TRIAL_TASKS)-1,(window-1)*len(TRIAL_TASKS)//total)
     return TRIAL_TASKS[index]
+
+
+# Keep task identifiers stable across languages for log aggregation.
+TRIAL_TASKS_JA={
+    'startup':'準備：両肩と両手が画面に入る位置に立つ',
+    'neutral':'自然に、好きなように両手を動かす',
+    'compact':'胸の前で小さく、ゆっくり滑らかに動かす',
+    'broad':'画面内で腕を左右に大きく広げ、戻す',
+    'low':'胸より低い位置で、手をゆっくり動かす',
+    'high':'肩から顔の高さで、同じ速さで手を動かす',
+    'sharp':'短くキビキビと、動きにメリハリをつける',
+    'smooth':'止めずに、流れるように滑らかに動かす',
+    'free':'自由に動いて音楽を表現する',
+}
+def trial_instruction(task,language='en'):
+    if task is None:return None
+    return (task[0],TRIAL_TASKS_JA[task[0]]) if language=='ja' else task
