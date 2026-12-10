@@ -269,3 +269,20 @@ P0–P2 expressive-m2のM2実機結果は未取得。Linux unit-testsとCPU sust
     python study.py analyze --output auditions/study/paired-summary.json
 
 実際のseed/preset/BPM/窓数/終了状態等が一致する完全ペアのみ、項目ごとのB−A中央値・B高/A高/同点数を記述集計。未完了や条件不一致を別表示する。対象人数の少ない試験から有意差・因果・一般化を主張しない。評価データ収集は未実施。M2上のUI表示・操作感も未確認。
+
+
+### Expressive v5 実機診断と日本語ガイド
+
+71/71 unit tests pass（M2）。24窓予定、ユーザーがQで中断し20窓を予定、15 AI/5 bridge。既存ファイル保護で再起動は拒否されたため、旧ログの集計を新規試験と混同しない。421音のdispatch/MIDI一致（40:143, 42:104, 48:174、89.37秒）。実音声録音ではない。
+- callback 5123、peak .785187、overrun 0、flags 0、late 0、clipping 0。最悪callbackは演奏前、16.75ms/21.33ms。現設定のまま維持。
+- 5 bridgeは全て完成済みモデルをintent_registerで破棄。seq 3/5/8/22/24。起動時1件のdeadline missは別。
+- late bindingはseq10–13で作動、約1.90–1.99秒のrequest lead。seq13/15/16でモチーフ4音のみ、新規0音のため不採用、同じtargetへの再試行で回復。連続成功履歴のresetでeagerへ戻った。推論時間不足による本番窓の破棄ではない。
+- 全体tracking 155/374、28.61–72.89秒に189連続サンプルで腕未認識。ユーザーより動作指示を理解できていない部分があったとの報告。実際の画角・姿勢推定の原因は画像・個別landmark confidenceがないため断定しない。
+- 日本語ガイドをguided trialの既定にする。stable task IDは維持、promptを日本語に変更。動作・認識状態・進捗・操作キーを表示。Pillowによる文字マスクをキャッシュし、カメラ画像全体の変換は不要。Macの既存日本語フォントを使用。フォントが無い場合は --ui-font PATH、英語に戻すなら --ui-language en。実機の日本語表示・負荷は未確認。
+- 比較実験は必須としない。製品の安定性・演奏感・音楽性を優先し、評価データは改善のために使う。生成ロジックはこの変更では変更しない。
+
+    python -m pip install 'Pillow>=10,<13'
+    python live.py --preset expressive-m2 --performance-ui --ui-language ja --bpm 108 --seed 1042 --trial-windows 24 --guided-trial --protect-output --soundfont "$HOME/movato-sounds/generaluser.sf2" --log auditions/live-expressive-v6-perf.json --record auditions/live-expressive-v6
+    python summarize_live_perf.py auditions/live-expressive-v6-perf.json --output auditions/live-expressive-v6-summary.json
+
+次の試験は両肩と両手が動作範囲全体で画面に収まる位置で開始する。24窓完了後に自動終了（startup 1窓を含む約111秒の演奏）。Qで任意中断可。追跡率だけでなく、動作が音楽として気持ちよく反映されるか確認。旧ログは保全する。
