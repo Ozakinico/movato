@@ -49,3 +49,20 @@ class LiveNeuralTests(unittest.TestCase):
         self.assertEqual(r['ai_windows'],3)
         self.assertEqual(r['bridge_windows'],0)
         self.assertEqual(len(r['rows']),3)
+
+    def test_history_ablation_and_note_diagnostics(self):
+        from benchmark_live_neural import benchmark,note_metrics
+        metrics=note_metrics((Event(0,.02,60,40),Event(0,.5,64,42)),2.)
+        self.assertEqual(metrics['notes_per_second'],1.)
+        self.assertEqual(metrics['short_notes_under_50ms'],1)
+        self.assertEqual(metrics['max_simultaneous_onsets'],2)
+        for mode in ('rolling','frozen','empty'):
+            m=Fake()
+            r=benchmark(m,windows=3,history_mode=mode)
+            self.assertEqual(r['history_mode'],mode)
+            self.assertEqual(r['ai_windows'],3)
+            self.assertEqual(r['rows'][0]['generated']['notes'],2)
+            if mode=='empty':
+                self.assertTrue(all(x['history']['notes']==0 for x in r['rows']))
+            if mode=='frozen':
+                self.assertTrue(all(x['history']==r['rows'][0]['history'] for x in r['rows']))
