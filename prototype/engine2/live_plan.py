@@ -37,11 +37,12 @@ class Planner:
     A late result may be used at a later boundary, but not after reset or a major
     expression change. Never replace already scheduled/played user events.
     """
-    def __init__(self,bars=1,*,continuous_intent=False):
+    def __init__(self,bars=1,*,continuous_intent=False,performer_touch=False):
         if bars not in (1,2,4):
             raise ValueError("bars must be 1, 2 or 4")
         self.bars=bars
         self.continuous_intent=continuous_intent
+        self.performer_touch=performer_touch
         self.epoch=0
         self.reset()
 
@@ -245,8 +246,11 @@ class Planner:
         if not .7<=intent.bpm/req.intent.bpm<=1.43:return 'tempo'
         for field,limit in (('energy',.40),('register',.40),('articulation',.40),('tension',.40),
                             ('density',.40),('flow',.40),('presence',.45)):
+            # In embodied mode these axes have a late rendering path, so a
+            # sharp movement alone need not throw away a complete AI phrase.
+            if self.performer_touch and req.strict_target and field in ('energy','register','articulation','flow','presence'):continue
             if abs(getattr(req.intent,field)-getattr(intent,field))>limit:return 'intent_'+field
-        if req.intent.profile!=intent.profile:
+        if req.intent.profile!=intent.profile and not (self.performer_touch and req.strict_target):
             # In live continuous mode, a minor threshold crossing is not a
             # discrete command. Large energy changes still reject stale music.
             if not (self.continuous_intent and req.strict_target and abs(req.intent.energy-intent.energy)<=.15):
