@@ -30,7 +30,7 @@ from rhythm import next_slot,align_generated,accompaniment
 from guide import draw_targets,panel
 from startup import CountStroke,ready_pose,count_point
 from coherent import Composer
-from live_preset import parse_live_args,intent_snapshot,intent_delta,musical_metrics
+from live_preset import parse_live_args,intent_snapshot,intent_delta,musical_metrics,trial_task
 
 # Preserve and reuse ONLY the motion probe and fallback from movato, not melo.
 PHASE1=Path(__file__).resolve().parent.parent/"phase1"
@@ -109,6 +109,7 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument('--preset',choices=('adaptive-shape-m2',),help='validated neural benchmark configuration for live trials')
     p.add_argument('--continuous-intent',action='store_true',help='allow small profile crossings without discarding neural phrases')
+    p.add_argument('--guided-trial',action='store_true',help='show movement tasks during a bounded camera trial')
     p.add_argument('--trial-windows',type=int,default=0,help='auto finish after this many sustained scheduled phrases')
     p.add_argument("--soundfont",type=Path)
     p.add_argument("--bank",type=Path,help="optional SFZ patch manifest")
@@ -160,6 +161,7 @@ def main():
     p.add_argument("--log",type=Path,default=Path("auditions/live.json"))
     a=parse_live_args(p)
     if a.trial_windows<0:p.error('--trial-windows must be nonnegative')
+    if a.guided_trial and (a.keyboard or a.trial_windows<8):p.error('--guided-trial requires a camera and at least 8 trial windows')
     if a.speculative_duration and (a.device!='mlx' or a.mlx_cache!='block'):p.error('speculation requires MLX block cache')
     if not 0<=a.role_mix<=1 or not 0<=a.phrase_shape<=4:p.error('invalid adaptive guide')
     if not 0<=a.role_balance<=4:p.error('--role-balance must be 0–4')
@@ -174,6 +176,7 @@ def main():
     interaction_at=0.
     trial_count=0
     trial_finished=False
+    trial_cue=None
     import secrets
     run_seed=a.seed if a.seed is not None else secrets.randbits(32)
     if not 0<=a.tempo_assist<=1: p.error('tempo assist must be 0–1')
@@ -252,7 +255,7 @@ def main():
             from models import Anticipatory
             loading=worker.submit(Anticipatory,a.device,None,a.offline,a.ai_threads,a.precision,a.bits,mlx_cache=a.mlx_cache,mlx_fused=a.mlx_fused,mlx_quant_scope=a.mlx_quant_scope)
         with LiveAudio(a.soundfont,audio_programs,a.rate,a.block,quality=a.quality,patches=patches,sfizz_lib=a.sfizz_lib,max_sfz=a.max_sfz,recorder=recorder) as audio:
-            log.append({"event":"configuration","schema":2,"preset":a.preset,"continuous_intent":a.continuous_intent,"free_generated_timing":a.free_generated_timing,"keyboard":a.keyboard,"bars":a.bars,"ensemble":a.ensemble,"programs":list(a.programs),"trial_windows":a.trial_windows,"device":a.device,"precision":a.precision,"mlx_cache":a.mlx_cache,"mlx_fused":a.mlx_fused,"mlx_quant_scope":a.mlx_quant_scope,"context_mode":a.context_mode,"role_balance":a.role_balance,"role_mix":a.role_mix,"phrase_shape":a.phrase_shape,"speculative":a.speculative_duration,"bits":a.bits,"camera":a.camera,"camera_name":camera_device.name if camera_device else None,"camera_backend":camera_device.backend if camera_device else None,"motion":a.motion,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"tempo_mode":a.tempo_mode,"drums":a.drums,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
+            log.append({"event":"configuration","schema":2,"preset":a.preset,"continuous_intent":a.continuous_intent,"free_generated_timing":a.free_generated_timing,"keyboard":a.keyboard,"bars":a.bars,"ensemble":a.ensemble,"programs":list(a.programs),"trial_windows":a.trial_windows,"guided_trial":a.guided_trial,"device":a.device,"precision":a.precision,"mlx_cache":a.mlx_cache,"mlx_fused":a.mlx_fused,"mlx_quant_scope":a.mlx_quant_scope,"context_mode":a.context_mode,"role_balance":a.role_balance,"role_mix":a.role_mix,"phrase_shape":a.phrase_shape,"speculative":a.speculative_duration,"bits":a.bits,"camera":a.camera,"camera_name":camera_device.name if camera_device else None,"camera_backend":camera_device.backend if camera_device else None,"motion":a.motion,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"tempo_mode":a.tempo_mode,"drums":a.drums,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
             session=Session(controller,planner,director,expression,ending,audio,patches,log.append)
             while True:
                 hits=[]
@@ -381,7 +384,7 @@ def main():
                 budget.observe(now)
                 if now>=interaction_at and controller.state=='PERFORMING':
                     log.append({'interaction_sample':{'tracked':tracking_ok,'held':session.held,'intent':intent_snapshot(controller.intent),
-                        'features':vars(features) if features is not None else None,'expression_blocked':blocked},'time':now,'epoch':planner.epoch})
+                        'features':vars(features) if features is not None else None,'expression_blocked':blocked,'trial_task':trial_cue[0] if trial_cue else None},'time':now,'epoch':planner.epoch})
                     interaction_at=now+.2
                 if now>=telemetry_at:
                     log.append({'performance_sample':budget.telemetry(),'time':now,
@@ -484,6 +487,7 @@ def main():
                         composer=Composer(performance_seed,a.programs,controller.intent.bpm)
                         trial_count=0
                         trial_finished=False
+                        trial_cue=None
                         log.append({'epoch':planner.epoch,'time':now,'composer':'neural-live' if a.neural_live else 'legacy' if a.legacy_composer else 'coherent','seed':performance_seed,'bpm':controller.intent.bpm,'tonal':composer.tonal()})
                     planner.advance(now,director)
                     lookahead=budget.lookahead(audio.schedule_lead()) if a.neural_live else min(.32,max(.24,audio.schedule_lead()+.12))
@@ -533,7 +537,12 @@ def main():
                         # Future context uses the actual scheduled notes after range fitting.
                         planner.current=replace(phrase,notes=tuple(x.note for x in played))
                         trial_count+=1
-                        log.append({"phrase":phrase.source,"sequence":phrase.request.sequence if phrase.request else None,
+                        if a.guided_trial:
+                            task=trial_task(trial_count-1,a.trial_windows)
+                            if task!=trial_cue:
+                                trial_cue=task
+                                log.append({'trial_task':task[0],'prompt':task[1],'time':now,'window':trial_count-1,'epoch':planner.epoch})
+                        log.append({"phrase":phrase.source,"trial_task":trial_cue[0] if trial_cue else None,"sequence":phrase.request.sequence if phrase.request else None,
                             "request_epoch":phrase.request.epoch if phrase.request else None,"planner_reason":planner.last_take_reason,
                             "requested_intent":intent_snapshot(phrase.request.intent) if phrase.request else None,
                             "intent_delta":intent_delta(phrase.request.intent,phrase.intent) if phrase.request else None,
@@ -587,13 +596,18 @@ def main():
                     'conduct' if controller.mode=='conduct' or (controller.mode=='auto' and controller.tempo_dynamic and controller.conducting) else 'drums')
                 if not a.keyboard:
                     draw_targets(cv2,image,lm,controller.state,tuple(h for h,t in hit_flash.items() if now-t<.18),input_role,a.drums,count_stroke)
+                status=f"{'TRACKED' if tracking_ok else 'CHECK CAMERA / HANDS'} | {model_status} | AI phrases {planner.model_phrases}"
+                if a.trial_windows and trial_count:
+                    status=f"Trial {min(a.trial_windows,max(0,trial_count-1))}/{a.trial_windows} | "+(trial_cue[1] if trial_cue else model_status)
+                    lines.append(status)
                 display=panel(cv2,image,controller,planner,now,session.held,a.drums,last_drum,
-                    f"{'TRACKED' if tracking_ok else 'CHECK CAMERA / HANDS'} | {model_status} | AI phrases {planner.model_phrases}",a.debug_ui,lines,input_role,session.rearm_block,count_stroke)
+                    status,a.debug_ui,lines,input_role,session.rearm_block,count_stroke)
                 cv2.imshow("movato / integrated live",display)
                 if camera_device: title(cv2,"movato / integrated live","movato / "+camera_device.label)
                 key=cv2.waitKey(1)&255
-                if key in (ord("q"),27) or (trial_finished and not session.held and planner.boundary is not None and now>=planner.boundary+max(.05,audio.schedule_lead())):
-                    log.append({"event":"session_end","trial_finished":trial_finished,"time":now,"audio_flags":audio.flags,"callback_peak":audio.callback_peak,"audio_peak":audio.synth.peak,"clipped_blocks":audio.synth.clipped_blocks,"articulation_switches":audio.synth.switches,"deferred_switches":audio.synth.deferred_switches,"late_events":audio.scheduler.late})
+                completed_trial=trial_finished and not session.held and planner.boundary is not None and now>=planner.boundary+max(.05,audio.schedule_lead())
+                if key in (ord("q"),27) or completed_trial:
+                    log.append({"event":"session_end","trial_finished":completed_trial,"time":now,"audio_flags":audio.flags,"callback_peak":audio.callback_peak,"audio_peak":audio.synth.peak,"clipped_blocks":audio.synth.clipped_blocks,"articulation_switches":audio.synth.switches,"deferred_switches":audio.synth.deferred_switches,"late_events":audio.scheduler.late})
                     break
                 if key==ord("z"): a.debug_ui=not a.debug_ui
                 if key==ord("t") and controller.state=="STANDBY":
@@ -619,6 +633,7 @@ def main():
                 if key==ord("r"):
                     trial_count=0
                     trial_finished=False
+                    trial_cue=None
                     log.append({'event':'reset','time':now,'epoch':planner.epoch})
                     direct_hold_until=hold_until=-1.
                     session.reset()
