@@ -17,6 +17,7 @@ class Request:
     tonal: tuple|None=None
     target: float|None=None
     harmony: tuple=()
+    strict_target: bool=False
 
 
 @dataclass(frozen=True)
@@ -164,7 +165,7 @@ class Planner:
     def duration(self,intent):
         return self.bars*240/intent.bpm
 
-    def request(self,intent):
+    def request(self,intent,*,forecast=False,now=None):
         if self.paused or self.boundary is None or self.pending is not None or self.ready is not None:
             return None
         self.sequence+=1
@@ -180,7 +181,21 @@ class Planner:
             end=min(n.end,self.history_seconds)
             if end>start:
                 context.append(replace(n,start=start-cutoff,duration=end-start))
-        req=Request(self.epoch,self.sequence,intent,duration,tuple(context),window,target=self.boundary)
+        if forecast and self.current is not None:
+            # Explicit forecast of the already scheduled phrase, not committed
+            # memory. Future direct notes are never invented. Reset/hold/end
+            # invalidate the epoch; a shifted target discards the forecast.
+            phrase=self.current
+            if abs(phrase.origin+phrase.seconds-self.boundary)<.02:
+                window=min(phrase.seconds,6.,max(0.,29.9-duration))
+                cutoff=phrase.seconds-window
+                forecast_notes=tuple(n for n in phrase.notes if not n.locked and n.program!=128)
+                actual_direct=tuple(replace(n,start=n.start-phrase.origin) for n in self.direct if now is not None and phrase.origin<=n.start<min(now,self.boundary))
+                context=[]
+                for n in forecast_notes+actual_direct:
+                    start=max(n.start,cutoff);end=min(n.end,phrase.seconds)
+                    if end>start:context.append(replace(n,start=start-cutoff,duration=end-start))
+        req=Request(self.epoch,self.sequence,intent,duration,tuple(context),window,target=self.boundary,strict_target=forecast)
         self.pending=req
         return req
 
@@ -188,6 +203,9 @@ class Planner:
         if req!=self.pending or req.epoch!=self.epoch:
             return False
         self.pending=None
+        if req.strict_target and (self.boundary is None or req.target is None or abs(self.boundary-req.target)>.12):
+            self.discarded+=1
+            return False
         notes=tuple(n for n in notes if n.program!=128 and 0<=n.start<req.seconds)
         if not notes:
             return False
@@ -229,7 +247,7 @@ class Planner:
         if self.ready is not None:
             req,notes=self.ready
             self.ready=None
-            if (req.epoch==self.epoch and (req.target is None or self.boundary-req.target<=max(8.,2*req.seconds)) and abs(req.intent.energy-intent.energy)<=.40
+            if (req.epoch==self.epoch and (abs(self.boundary-req.target)<=.12 if req.strict_target and req.target is not None else req.target is None or self.boundary-req.target<=max(8.,2*req.seconds)) and abs(req.intent.energy-intent.energy)<=.40
                 and abs(req.intent.register-intent.register)<=.40
                 and .7<=intent.bpm/req.intent.bpm<=1.43
                 and abs(req.intent.articulation-intent.articulation)<=.40

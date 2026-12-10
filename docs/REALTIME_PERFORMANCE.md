@@ -11,3 +11,6 @@ Anticipatory 128M GPT-2、55,028語彙、3 token/event。従来は全語彙を�
 MPS/MLXは候補。CPUより速いと仮定せず同一checkpointの計測を先に行う。量子化、モデル置換は音楽品質とライセンス確認後。
 
 計測: python benchmark_inference.py --device cpu --threads 2。Macでは --device mps も比較。warmup後にRTF、forward回数、入力token、出力head row、cache hit、生成終了理由、音数を記録。RTF<1は必要条件であり、音響遅延/身体応答/先読みの実測を代替しない。
+
+## ライブの計算構造
+--neural-live はオフラインDirectorの主旋律→低音→他パートの直列候補探索を使わず、1回の条件付き多楽器推論を行う（初期は2小節）。すでに予約されたフレーズを条件付きの未来予測に使用し、コミット済み記憶とは区別。次のフレーズ境界の先読み締切までに完了した結果のみ採用。締切/epoch取消/イベントbudgetの途中結果は捨てる。間に合わない場合は直前の生成素材のみを再利用（bridge）、直接音とドラムは再演しない。最初の準備素材がない場合だけ既存作曲器。標準ライブは変更しない。生成はworker、直接音は既存Audio callback経路。Macカメラ・音声同時負荷の実測は未実施。

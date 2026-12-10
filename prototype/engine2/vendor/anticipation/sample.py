@@ -181,7 +181,7 @@ def add_token(model, z, tokens, top_p, current_time, debug=False, guidance=None,
     return new_token
 
 
-def generate(model, start_time, end_time, inputs=None, controls=None, top_p=1.0, debug=False, delta=DELTA*TIME_RESOLUTION, max_events=512, guidance=None, use_cache=True, fast=True, stats=None, deadline=None):
+def generate(model, start_time, end_time, inputs=None, controls=None, top_p=1.0, debug=False, delta=DELTA*TIME_RESOLUTION, max_events=512, guidance=None, use_cache=True, fast=True, stats=None, deadline=None, cancelled=None):
     if inputs is None:
         inputs = []
 
@@ -236,6 +236,9 @@ def generate(model, start_time, end_time, inputs=None, controls=None, top_p=1.0,
 
         generated_count = 0
         while generated_count < max_events:
+            if cancelled is not None and cancelled():
+                if stats is not None:stats['stop']='cancelled'
+                break
             if deadline is not None and time.monotonic()>=deadline:
                 if stats is not None:stats['stop']='deadline'
                 break

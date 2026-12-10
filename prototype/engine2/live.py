@@ -129,13 +129,14 @@ def main():
     p.add_argument("--camera-height",type=int,choices=(480,720,1080),default=720)
     p.add_argument("--seed",type=int,default=None,help="fixed seed for reproducibility; random per performance otherwise")
     p.add_argument("--legacy-composer",action="store_true",help="compare previous whole-phrase replacement architecture")
+    p.add_argument('--neural-live',action='store_true',help='experimental deadline-bounded joint model continuation')
     p.add_argument("--bpm",type=int,default=108)
     p.add_argument("--left-cue",action="store_true",help="optional shortcut: left downstroke starts at preset BPM")
     p.add_argument("--tempo-mode",choices=("fixed","follow"),default="fixed")
     p.add_argument("--drums",choices=("auto","manual","off"),default="auto")
     p.add_argument("--free-generated-timing",action="store_true",help="disable generated onset alignment for comparison")
     p.add_argument("--debug-ui",action="store_true")
-    p.add_argument("--bars",type=int,choices=(1,2,4),default=1)
+    p.add_argument("--bars",type=int,choices=(1,2,4),default=None)
     p.add_argument("--ensemble",choices=tuple(PRESETS),default="compact")
     p.add_argument("--programs",nargs="+",type=int,help="3–8 distinct GM programs, lead/bass/comp first")
     p.add_argument("--direct-program",type=int,help="optional separate direct melody program (M toggles mode)")
@@ -144,6 +145,9 @@ def main():
     p.add_argument("--record",type=Path,help="optional MIDI and dispatched-note JSON recording base path")
     p.add_argument("--log",type=Path,default=Path("auditions/live.json"))
     a=p.parse_args()
+    if a.neural_live and (a.legacy_composer or a.fallback_only):p.error('--neural-live requires the model and is exclusive with legacy composer')
+    a.bars=a.bars or (2 if a.neural_live else 1)
+    from live_neural import generate_live,bridge
     import secrets
     run_seed=a.seed if a.seed is not None else secrets.randbits(32)
     if not 0<=a.tempo_assist<=1: p.error('tempo assist must be 0–1')
@@ -361,7 +365,11 @@ def main():
                     loading=None
                 if future is not None and future.done():
                     try:
-                        notes=future.result()
+                        result=future.result()
+                        if a.neural_live:
+                            notes,stats=result
+                            log.append({'neural_inference':stats,'time':now})
+                        else:notes=result
                         accepted=planner.complete(pending_req,notes)
                         model_status="model ready" if accepted else "model result discarded"
                     except Exception as exc:
@@ -429,11 +437,21 @@ def main():
                         performance_seed=a.seed if a.seed is not None else secrets.randbits(32)
                         fallback=Fallback(performance_seed,a.programs)
                         composer=Composer(performance_seed,a.programs,controller.intent.bpm)
-                        log.append({'composer':'legacy' if a.legacy_composer else 'coherent','seed':performance_seed,'bpm':controller.intent.bpm,'tonal':composer.tonal()})
+                        log.append({'composer':'neural-live' if a.neural_live else 'legacy' if a.legacy_composer else 'coherent','seed':performance_seed,'bpm':controller.intent.bpm,'tonal':composer.tonal()})
                     planner.advance(now,director)
                     lookahead=min(.32,max(.24,audio.schedule_lead()+.12))
                     if planner.due(now,lookahead):
-                        if a.legacy_composer:
+                        if a.neural_live:
+                            prior=planner.current
+                            phrase=planner.take(now,controller.intent,lambda *_:(),director,lookahead=lookahead)
+                            theme=()
+                            if phrase.source=='model':
+                                notes=phrase.notes
+                            else:
+                                notes=bridge(prior,phrase.intent,planner.bars,a.programs)
+                                if notes:phrase=replace(phrase,source='bridge')
+                                else:notes=composer.compose(phrase.intent,planner.bars,())
+                        elif a.legacy_composer:
                             fallback.align(director)
                             phrase=planner.take(now,controller.intent,fallback,director,lookahead=lookahead)
                             theme=director.recall(phrase.intent,phrase.seconds) if phrase.source=="fallback" else ()
@@ -455,7 +473,7 @@ def main():
                             phrase=replace(phrase,request=None)
                         if not a.free_generated_timing:
                             notes=align_generated(notes,phrase)
-                        played=plan_playing(notes,phrase.intent,patches)
+                        played=plan_playing(notes,phrase.intent,patches,approximate=not a.neural_live)
                         if a.drums=='auto':
                             from playing import Played
                             played=list(played)+[Played(n,None) for n in accompaniment(phrase,a.ensemble)]
@@ -470,14 +488,18 @@ def main():
                             "seconds":phrase.seconds,"intent":vars(phrase.intent),"notes":len(played),
                             "articulations":dict(Counter(x.style for x in played)), "form":director.state,"tonal":director.tonal(),"theme_return":bool(theme or (phrase.request and phrase.request.theme))})
                     if model is not None and future is None and time.monotonic()>=retry_at:
-                        req=planner.request(controller.intent)
+                        # Do not launch work for a boundary already too close.
+                        req=planner.request(controller.intent,forecast=a.neural_live,now=now) if not a.neural_live or planner.boundary-now>lookahead+.12 else None
                         if req is not None:
                             theme=director.recall(req.intent,req.seconds)
-                            key=director.tonal() if a.legacy_composer else composer.tonal()
+                            key=director.tonal() if a.legacy_composer or a.neural_live else composer.tonal()
                             req=replace(req,theme=theme if a.legacy_composer else (),tonal=key,harmony=plan_harmony(key,req.history,theme,req.intent,req.seconds,a.programs) if a.legacy_composer else ())
                             planner.pending=req
                             pending_req=req
-                            future=worker.submit(generate if a.legacy_composer else generate_ideas,model,req,(performance_seed+req.sequence)%2**32,tuple(a.programs))
+                            if a.neural_live:
+                                epoch=req.epoch
+                                future=worker.submit(generate_live,model,req,(performance_seed+req.sequence)%2**32,tuple(a.programs),req.target-lookahead,lambda epoch=epoch:planner.epoch!=epoch)
+                            else:future=worker.submit(generate if a.legacy_composer else generate_ideas,model,req,(performance_seed+req.sequence)%2**32,tuple(a.programs))
                             model_status="generating"
                     controller.tick(time.monotonic())
                     if controller.state=="PERFORMING":

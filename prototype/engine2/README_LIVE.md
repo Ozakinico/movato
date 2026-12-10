@@ -141,3 +141,6 @@ AIの既定生成窓は2小節（--ai-window 1/2/4）、--static-mixでCC11/パ�
 旋律接続改善版は同じ audition_adaptive.py で標準有効。`--fragmented` で直前のAdaptiveと同一条件比較。出力JSONにmelody_metricsを保存。まず16小節程度で評価し、楽曲の長期構成は24小節以上で評価。
 
 旋律単体の試聴は `python audition_melody.py --bars 12 --phrase-bars 6 --seed 42 --ai --soundfont ~/movato-sounds/generaluser.sf2 --output auditions/melody-ai`。ライブ版の変更なし。詳細は ../../docs/MELODY_PHRASE.md。
+
+## 低遅延Neural Live（比較モード）
+`python live.py --neural-live --bars 2 --soundfont ~/movato-sounds/generaluser.sf2 --ensemble chamber`。品質Directorではなく1回の多楽器推論、次境界までの締切を守る。ログにneural_inferenceとphrase source（model/bridge/fallback）。bridgeは前の生成素材を再使用、直接音は繰り返さない。実機性能未確認。
