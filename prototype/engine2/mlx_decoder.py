@@ -104,8 +104,7 @@ class MLXDecoder:
         vb[...,offset:end,:]=v
         return (kb,vb),kb[...,:end,:],vb[...,:end,:]
 
-    def decode_logits(self,ids,past,rows=None):
-        import torch
+    def _hidden(self,ids,past):
         mx=self.mx
         offset=0 if past is None else past[0]
         previous=None if past is None else past[1]
@@ -126,7 +125,26 @@ class MLXDecoder:
             h=self._linear(self._norm(x,ln2),fc)
             h=self.nn.gelu(h) if self.config.activation_function=="gelu" else self.nn.gelu_approx(h)
             x=x+self._linear(h,mlp)
-        logits=self._matmul(self._norm(x,self.final)[0,-1],self._head(rows))
-        mx.eval(logits,cache)
-        # One explicit synchronization; no per-mask GPU transfers.
-        return torch.from_numpy(self.np.array(logits,dtype=self.np.float32,copy=True)),(offset+n,cache)
+        return self._norm(x,self.final)[0],(offset+n,cache)
+
+    def _host(self,array):
+        import torch
+        return torch.from_numpy(self.np.array(array,dtype=self.np.float32,copy=True))
+
+    def decode_logits(self,ids,past,rows=None):
+        hidden,cache=self._hidden(ids,past)
+        logits=self._matmul(hidden[-1],self._head(rows))
+        self.mx.eval(logits,cache[1])
+        return self._host(logits),cache
+
+    def verify_tokens(self,ids,past,row_sets):
+        """Teacher-forced batched next-token logits, not speculative sampling.
+        Each position predicts the token after the given input position.
+        All logits use the same pinned target model, and causal masking.
+        A caller must still implement acceptance/residual sampling and rollback.
+        """
+        if not ids or len(ids)!=len(row_sets):raise ValueError("one row set per input token")
+        hidden,cache=self._hidden(ids,past)
+        logits=[self._matmul(hidden[i],self._head(rows)) for i,rows in enumerate(row_sets)]
+        self.mx.eval(logits,cache[1])
+        return [self._host(x) for x in logits],cache
