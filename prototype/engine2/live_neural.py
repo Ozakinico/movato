@@ -40,13 +40,12 @@ def generate_live(model,req,seed,programs,deadline,cancelled=None,*,context_mode
     notes,edits=clean_raw(generated+motif,req.seconds,programs)
     stats['theme_conditioned_notes']=len(motif)
     stats['new_generated_notes']=sum(not n.locked for n in notes)
-    if not stats['new_generated_notes']:return (),stats
     notes=tuple(replace(n,locked=False) if n.locked else n for n in notes)
     stats['cleanup']=edits
     stats['deadline_margin_seconds']=deadline-time.monotonic()
     stats['deadline_met']=stats['deadline_margin_seconds']>=0
     stats['worker_seconds']=time.monotonic()-started
-    if not stats['deadline_met'] or (cancelled and cancelled()):return (),stats
+    if not stats['new_generated_notes'] or not stats['deadline_met'] or (cancelled and cancelled()):return (),stats
     return notes,stats
 
 def bridge(phrase,intent,bars,programs):
