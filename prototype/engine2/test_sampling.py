@@ -132,7 +132,10 @@ class SamplingTests(unittest.TestCase):
         from anticipation.sample import SlotProjection,CachedDecoder
         from anticipation.vocab import VOCAB_SIZE
         from mlx_decoder import MLXDecoder
-        model=GPT2LMHeadModel(GPT2Config(vocab_size=VOCAB_SIZE,n_positions=32,n_embd=64,n_layer=2,n_head=4,activation_function="gelu_new")).eval()
+        config=GPT2Config(vocab_size=VOCAB_SIZE,n_positions=32,n_embd=64,n_layer=2,n_head=4,
+                          activation_function="gelu_new",scale_attn_by_inverse_layer_idx=True)
+        config._attn_implementation="eager"
+        model=GPT2LMHeadModel(config).eval()
         with torch.inference_mode():
             for bits in (0,8,4):
                 native=MLXDecoder(model,bits=bits)
