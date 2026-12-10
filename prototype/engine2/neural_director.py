@@ -80,6 +80,40 @@ def lead_cost(line,span,commit,bpm,previous,theme=()):
     return cost,dict(coverage=coverage,notes=len(notes),pitch_range=pitch_range,
         durations=len(values),max_interval=max(map(abs,ds),default=0))
 
+def accompaniment_cost(notes,controls,allowed,programs,commit,bpm,intent):
+    # Evaluate actual overlapping notes and the temporal distribution of a
+    # complete proposal. Keep dissonance possible; it is not a scale filter.
+    beat=60/bpm
+    sounding_seconds=sum(max(0.,min(n.end,commit)-n.start) for n in notes)
+    role='bass' if allowed==(programs[1],) else 'accompaniment'
+    if not notes:return (3.0 if role=='bass' else 1.5),dict(coverage=0.,masking=0.,range_penalty=0.,role=role)
+    lead=[n for n in controls if n.program==programs[0]]
+    low=[n for n in controls if n.program==programs[1]]
+    masking=0.;friction=0.;outside=0.
+    priors=role_priors(programs)
+    for n in notes:
+        lo,hi,_=priors[n.program]
+        outside+=max(0,lo-n.pitch,n.pitch-hi)
+        for x in lead:
+            overlap=max(0.,min(n.end,x.end,commit)-max(n.start,x.start))
+            if overlap:
+                # Close-register masking is different from harmonic tension.
+                dist=abs(n.pitch-x.pitch)
+                masking+=overlap*(1. if dist<=2 else .35 if dist<=5 else 0.)
+                if dist%12 in (1,6,11):friction+=overlap
+        for x in low:
+            overlap=max(0.,min(n.end,x.end,commit)-max(n.start,x.start))
+            if overlap and min(n.pitch,x.pitch)<55 and 0<abs(n.pitch-x.pitch)<=4:
+                masking+=overlap*.7
+    coverage=sounding_seconds/commit
+    # Role-level bounds rather than dense accompaniment by default.
+    target=.55 if role=='bass' else .55+1.25*intent.rhythm.density
+    cost=.55*max(0,target-coverage)+.30*max(0,coverage-target-1)
+    cost+=.75*masking/max(beat,sounding_seconds)+.22*(1-intent.tension)*friction/max(beat,sounding_seconds)
+    cost+=.075*outside/len(notes)
+    return cost,dict(coverage=coverage,masking=masking/max(beat,sounding_seconds),
+        range_penalty=outside/len(notes),role=role)
+
 def compose_directed(model,bars,bpm,meter,key,programs,intents,seed,config=DirectorConfig()):
     programs=tuple(programs)
     if not 2<=bars<=64 or not 43<=bpm<=210 or len(intents)!=bars or not 3<=len(programs)<=8 or len(set(programs))!=len(programs):
@@ -131,20 +165,31 @@ def compose_directed(model,bars,bpm,meter,key,programs,intents,seed,config=Direc
         for k,allowed in enumerate(groups):
             ongoing=slice_controls([n for n in out if n.program in allowed],origin,origin+span)
             controls=tuple(sorted((*fixed,*ongoing),key=lambda n:n.start))
-            raw,elapsed=infer(span,origin,allowed,controls,p,seed+index*104729+50021+k*3011,'balanced')
-            proposals=[n for n in raw if n.start<commit-1e-8]
-            # A sustained note from the committed past must never be reattacked.
-            proposals=[n for n in proposals if not any(x.program==n.program and x.pitch==n.pitch and x.end>n.start+1e-8 for x in ongoing)]
-            clean,edits=clean_raw(proposals,span,allowed)
-            if k==0 and config.staged_bass:
-                # Preserve one learned bass line, including its actual durations.
-                line=[];cursor=max((n.end for n in ongoing),default=0.)
-                for n in sorted(clean,key=lambda n:(n.start,-n.duration,n.pitch)):
-                    if n.start>=cursor-1e-8:line.append(n);cursor=n.end
-                clean=tuple(line)
+            stage_attempts=[]
+            # Extra candidate passes are bounded. A missing bass is retried
+            # once even with --candidates 1, but silence is allowed and reported
+            # if the actual learned model cannot supply material.
+            trials=min(2,config.candidates)
+            for trial in range(trials+1):
+                if trial>=trials and (k!=0 or any(x[1] for x in stage_attempts)):break
+                raw,elapsed=infer(span,origin,allowed,controls,p,seed+index*104729+50021+k*3011+trial*1979,'balanced')
+                proposals=[n for n in raw if n.start<commit-1e-8]
+                proposals=[n for n in proposals if not any(x.program==n.program and x.pitch==n.pitch and x.end>n.start+1e-8 for x in ongoing)]
+                clean,edits=clean_raw(proposals,span,allowed)
+                if k==0 and config.staged_bass:
+                    line=[];cursor=max((n.end for n in ongoing),default=0.)
+                    for n in sorted(clean,key=lambda n:(n.start,-n.duration,n.pitch)):
+                        if n.start>=cursor-1e-8:line.append(n);cursor=n.end
+                    clean=tuple(line)
+                cost,metrics=accompaniment_cost(clean,controls,allowed,programs,commit,bpm,p)
+                stage_attempts.append((cost,clean,dict(metrics,generated=len(raw),committed=len(clean),seconds=elapsed,cost=cost,**edits)))
+            best=min(range(len(stage_attempts)),key=lambda i:stage_attempts[i][0])
+            _,clean,diag=stage_attempts[best]
             accompaniment.extend(clean)
             fixed.extend(replace(n,locked=True) for n in clean)
-            stages.append(dict(programs=allowed,generated=len(raw),committed=len(clean),seconds=elapsed,**edits))
+            stages.append(dict(diag,programs=allowed,chosen=best,
+                seconds=sum(x[2]['seconds'] for x in stage_attempts),
+                candidates=[x[2] for x in stage_attempts]))
         committed=tuple(replace(n,start=n.start+origin,locked=False) for n in (*lead,*accompaniment))
         out.extend(committed);out.sort(key=lambda n:(n.start,n.program,n.pitch))
         if not theme:theme=extract_theme([n for n in out if n.program==programs[0] and n.end<=origin+commit+1e-8],bar)

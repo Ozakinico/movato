@@ -72,3 +72,4 @@
 
 ## Neural Score
 [設計と比較試聴](docs/NEURAL_SCORE.md) — 学習済みモデル主導の複数声部生成、固定旋律補完、独立ミックス、ステム。
+Neural Scoreの発展版: `python audition_neural.py --directed --bars 12 --block-bars 4 --candidates 2 --ensemble chamber --soundfont ~/movato-sounds/generaluser.sf2 --stems --output auditions/directed`。学習主旋律・低音・伴奏の条件付き生成、主題の回帰、楽器単位ステム。

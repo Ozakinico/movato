@@ -59,3 +59,25 @@ class DirectorTests(unittest.TestCase):
         theme=extract_theme(ns,2.)
         self.assertTrue(theme)
         self.assertTrue(all(n.pitch in {x.pitch for x in ns} for n in theme))
+
+    def test_candidate_overlap_ranking(self):
+        from neural_director import accompaniment_cost
+        p=MusicalIntent()
+        lead=(Event(0,1,67,40),Event(1,1,69,40))
+        masked=(Event(0,1,66,48),Event(1,1,68,48))
+        space=(Event(0,1,55,48),Event(1,1,57,48))
+        a,_=accompaniment_cost(masked,lead,(48,),(40,42,48),2,120,p)
+        b,_=accompaniment_cost(space,lead,(48,),(40,42,48),2,120,p)
+        self.assertLess(b,a)
+    def test_empty_bass_retries_without_synthetic_fallback(self):
+        class MissingBass(FakeModel):
+            def generate(self,seconds,seed,**kw):
+                if kw['programs']==(42,):
+                    self.calls.append((seconds,kw))
+                    return []
+                return super().generate(seconds,seed,**kw)
+        m=MissingBass();p=MusicalIntent()
+        notes,r=compose_directed(m,2,120,Meter(),Key(),(40,42,48),(p,)*2,42,DirectorConfig(2,1,0.))
+        self.assertEqual(sum(kw['programs']==(42,) for _,kw in m.calls),2)
+        self.assertFalse(any(n.program==42 for n in notes))
+        self.assertEqual(r['windows'][0]['stages'][0]['committed'],0)
