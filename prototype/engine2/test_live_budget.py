@@ -21,3 +21,33 @@ class LiveBudgetTests(unittest.TestCase):
         self.assertEqual(r['ai_fraction'],.5)
         self.assertFalse(r['target_met'])
         self.assertEqual(r['startup_sources'],['fallback'])
+
+    def test_live_gate_requires_paired_results_and_completed_camera_trial(self):
+        rows=[{'event':'configuration','schema':2,'camera':0,'keyboard':False,'preset':'adaptive-shape-m2'},
+              {'composer':'neural-live','epoch':2},{'phrase':'fallback'}]
+        for seq in range(1,101):
+            rows += [{'neural_request':{'seconds':4.},'sequence':seq,'epoch':2},
+                     {'neural_inference':{'rtf':.2,'worker_seconds':.81,'deadline_met':True},'sequence':seq,'epoch':2,'accepted':True},
+                     {'phrase':'model','sequence':seq,'request_epoch':2}]
+        rows += [{'interaction_sample':{'tracked':True,'features':{'speed':.2},'intent':{'energy':.5}}},
+                 {'audio_flags':0,'late_events':0,'callback_peak':.1,
+                  'performance_sample':{'fps':30,'frame_p95_ms':40},'state':'PERFORMING'},
+                 {'event':'session_end','trial_finished':True,'audio_flags':0,'late_events':0,'callback_peak':.1}]
+        r=summarize(rows)
+        self.assertTrue(r['target_met']);self.assertEqual(r['matched_ai_windows'],100)
+        self.assertAlmostEqual(r['worker_median_rtf'],.2025)
+        self.assertFalse(summarize(rows[:-1])['target_met'])
+        missing=[x for x in rows if not ('neural_inference' in x and x['sequence']==50)]
+        self.assertFalse(summarize(missing)['target_met'])
+        missing=[x for x in rows if 'interaction_sample' not in x]
+        self.assertFalse(summarize(missing)['target_met'])
+        self.assertFalse(summarize(rows+[{'error':'camera_read_failed'}])['target_met'])
+
+    def test_musical_metrics_excludes_direct_and_drums(self):
+        from live_preset import musical_metrics
+        from events import Event
+        notes=(Event(0,.25,60,40),Event(0,.02,64,42),Event(0,.1,36,128),Event(0,.2,70,0,locked=True))
+        m=musical_metrics(notes,2.)
+        self.assertEqual(m['notes'],2)
+        self.assertEqual(m['programs'],{'40':1,'42':1})
+        self.assertEqual(m['short_note_fraction'],.5)
