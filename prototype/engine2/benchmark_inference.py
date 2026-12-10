@@ -20,17 +20,19 @@ def run(model,seconds,bpm,programs,seeds):
     return results
 
 def main():
-    p=argparse.ArgumentParser();p.add_argument('--device',choices=('cpu','mps'),default='cpu')
+    p=argparse.ArgumentParser();p.add_argument('--device',choices=("cpu","mps","mlx"),default='cpu')
+    p.add_argument('--precision',choices=('float32','float16'),default='float32')
+    p.add_argument('--bits',type=int,choices=(0,4,8),default=0)
     p.add_argument('--threads',type=int,default=2);p.add_argument('--seconds',type=float,default=4.444444)
     p.add_argument('--bpm',type=int,default=108);p.add_argument('--seeds',type=int,nargs='+',default=[42,43,44])
     p.add_argument('--programs',type=int,nargs='+',default=[40,42,48,73,60])
     p.add_argument('--offline',action='store_true');p.add_argument('--output',type=Path,default=Path('auditions/benchmark-inference.json'))
-    a=p.parse_args();m=Anticipatory(a.device,offline=a.offline,cpu_threads=a.threads)
+    a=p.parse_args();m=Anticipatory(a.device,offline=a.offline,cpu_threads=a.threads,precision=a.precision,bits=a.bits)
     r=run(m,a.seconds,a.bpm,tuple(a.programs),a.seeds)
     summary={k:dict(median_rtf=statistics.median(x['rtf'] for x in v),max_rtf=max(x['rtf'] for x in v),
         median_events_per_second=statistics.median(x['events_per_second'] for x in v),
         complete=sum(x['stop']=='horizon' for x in v)) for k,v in r.items()}
-    data=dict(device=a.device,threads=a.threads,platform=platform.platform(),revision=m.revision,seconds=a.seconds,summary=summary,runs=r)
+    data=dict(device=a.device,precision=a.precision,bits=a.bits,threads=a.threads,platform=platform.platform(),revision=m.revision,seconds=a.seconds,summary=summary,runs=r)
     a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(json.dumps(data,indent=2))
     print(json.dumps(data))
 if __name__=='__main__':main()
