@@ -16,7 +16,7 @@ def trace(events,programs):
             yield list(ids),slot
             ids.append(token)
 
-def run(model,events,programs):
+def run(model,events,programs,prefix_events=0):
     import torch
     from anticipation.sample import SlotProjection,CachedDecoder
     out=[];timings=[]
@@ -27,7 +27,11 @@ def run(model,events,programs):
             for ids,slot in trace(3,programs):
                 d.logits(ids,slot,compact=True).float().cpu()
         d=CachedDecoder(model.model,p)
-        for ids,slot in trace(events,programs):
+        sequence=list(trace(events+prefix_events,programs))
+        if prefix_events:
+            ids,slot=sequence[prefix_events*3-1]
+            d.logits(ids,slot,compact=True).float().cpu()
+        for ids,slot in sequence[prefix_events*3:]:
             tick=time.perf_counter()
             z=d.logits(ids,slot,compact=True).float().cpu()
             timings.append(time.perf_counter()-tick)
@@ -57,23 +61,24 @@ def main():
     p=argparse.ArgumentParser()
     p.add_argument('--device',choices=('cpu','mps','mlx'),required=True)
     p.add_argument('--precision',choices=('float32','float16'),default='float32')
+    p.add_argument('--mlx-cache',choices=('concat','block'),default='concat')
     p.add_argument('--bits',type=int,choices=(0,4,8),default=0)
-    p.add_argument('--events',type=int,default=32);p.add_argument('--threads',type=int,default=2)
+    p.add_argument('--events',type=int,default=32);p.add_argument('--prefix-events',type=int,default=0);p.add_argument('--threads',type=int,default=2)
     p.add_argument('--offline',action='store_true');p.add_argument('--require-parity',action='store_true')
     p.add_argument('--reference-attention',choices=('eager','sdpa'),default='eager',help='sdpa is legacy diagnostic only')
     p.add_argument('--output',type=Path,default=Path('auditions/backend.json'))
     a=p.parse_args()
-    if not 1<=a.events<=300:p.error('events must be 1–300')
+    if not 1<=a.events<=300 or a.prefix_events<0 or a.events+a.prefix_events>300:p.error('total events must be 1–300')
     programs=(40,42,48,73,60)
     ref=Anticipatory('cpu',offline=a.offline,cpu_threads=a.threads,attention_impl=a.reference_attention)
-    reference,rt=run(ref,a.events,programs)
+    reference,rt=run(ref,a.events,programs,a.prefix_events)
     revision=ref.revision
     del ref
-    candidate=Anticipatory(a.device,offline=a.offline,cpu_threads=a.threads,precision=a.precision,bits=a.bits)
-    logits,ct=run(candidate,a.events,programs)
+    candidate=Anticipatory(a.device,offline=a.offline,cpu_threads=a.threads,precision=a.precision,bits=a.bits,mlx_cache=a.mlx_cache)
+    logits,ct=run(candidate,a.events,programs,a.prefix_events)
     quality=compare(reference,logits)
-    result=dict(device=a.device,precision=a.precision,bits=a.bits,revision=revision,platform=platform.platform(),
-                reference_attention=a.reference_attention,reference=timing(rt),candidate=timing(ct),speedup=sum(rt)/sum(ct),quality=quality,
+    result=dict(device=a.device,precision=a.precision,bits=a.bits,mlx_cache=a.mlx_cache,revision=revision,platform=platform.platform(),
+                prefix_events=a.prefix_events,reference_attention=a.reference_attention,reference=timing(rt),candidate=timing(ct),speedup=sum(rt)/sum(ct),quality=quality,
                 limitation='fixed legal-slot logits; no subjective musical quality or live I/O measurement')
     a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(json.dumps(result,indent=2))
     print(json.dumps({**result,'quality':{k:v for k,v in quality.items() if k!='rows'}}))
