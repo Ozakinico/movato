@@ -8,7 +8,7 @@ from collections import OrderedDict
 
 class MLXDecoder:
     device="cpu"
-    def __init__(self, model, precision="float32", bits=0, cache_mode="concat"):
+    def __init__(self, model, precision="float32", bits=0, cache_mode="concat", fused=False):
         import mlx.core as mx
         import mlx.nn as nn
         import numpy as np
@@ -22,6 +22,7 @@ class MLXDecoder:
             raise ValueError("MLX precision or quantization unsupported")
         self.dtype=getattr(mx,precision)
         self.bits=bits
+        self.fused=fused
         if cache_mode not in ('concat','block'):raise ValueError('invalid MLX cache mode')
         self.cache_mode=cache_mode
         self.cache_step=128
@@ -63,6 +64,8 @@ class MLXDecoder:
 
     def _linear(self,x,layer):
         w,b=layer
+        if self.fused and not isinstance(w,tuple):
+            return self.mx.addmm(b,x,w.T)
         return self._matmul(x,w)+b
 
     def _norm(self,x,layer):
