@@ -1,0 +1,54 @@
+"""Real-model sustained deadline benchmark, no camera/audio callback.
+
+Uses the same worker, forecast, strict target and bridge as --neural-live.
+The first phrase is a warm-up buffer; every subsequent phrase has only the
+preceding phrase's duration minus audio scheduling margin. Logical transport
+advances without sleeping; measured inference deadlines use monotonic time.
+"""
+import argparse,json,time,statistics
+from pathlib import Path
+from live_plan import Planner
+from live_controls import Intent
+from live_neural import generate_live,bridge
+from models import Anticipatory
+
+def benchmark(model,bpm=108,bars=2,windows=6,seed=42,programs=(40,42,48,73,60),margin=.32):
+    if windows<1 or not 43<=bpm<=210 or not 0<margin<bars*240/bpm:raise ValueError('invalid benchmark configuration')
+    v=Intent(bpm,energy=.5,density=.52,flow=.72)
+    p=Planner(bars);duration=p.duration(v)
+    p.begin(0.)
+    warm=p.request(v,forecast=True)
+    notes,stats=generate_live(model,warm,seed,programs,time.monotonic()+30.)
+    if not p.complete(warm,notes):raise RuntimeError('warmup did not produce a complete phrase')
+    p.take(-margin,v,lambda *_:(),lookahead=margin)
+    rows=[]
+    for i in range(windows):
+        # Exercise modest performance changes; no predicted direct human input.
+        v=Intent(bpm,energy=.48+.06*(i%3),density=.48+.08*(i%3),flow=.72-.06*(i%3))
+        target=p.boundary
+        req=p.request(v,forecast=True,now=target-duration)
+        deadline=time.monotonic()+duration-margin
+        ns,diag=generate_live(model,req,(seed+i+1)%2**32,programs,deadline)
+        accepted=p.complete(req,ns)
+        previous=p.current
+        phr=p.take(target-margin,v,lambda intent,n:bridge(previous,intent,n,programs),lookahead=margin)
+        rows.append(dict(index=i+1,source=phr.source if phr.source=='model' else 'bridge',
+            accepted=accepted,scheduled_notes=len(phr.notes),**diag))
+    return dict(bpm=bpm,bars=bars,phrase_seconds=duration,deadline_seconds=duration-margin,
+        windows=windows,ai_windows=p.model_phrases-1,bridge_windows=p.fallback_phrases,
+        ai_fraction=(p.model_phrases-1)/windows,median_rtf=statistics.median(x['rtf'] for x in rows),
+        max_rtf=max(x['rtf'] for x in rows),rows=rows,
+        limitation='logical transport, no camera/audio load, warmup excluded')
+
+def main():
+    p=argparse.ArgumentParser();p.add_argument('--device',choices=('cpu','mps'),default='cpu')
+    p.add_argument('--threads',type=int,default=2);p.add_argument('--bpm',type=int,default=108)
+    p.add_argument('--bars',type=int,choices=(1,2,4),default=2);p.add_argument('--windows',type=int,default=6)
+    p.add_argument('--seed',type=int,default=42);p.add_argument('--margin',type=float,default=.32)
+    p.add_argument('--offline',action='store_true');p.add_argument('--output',type=Path,default=Path('auditions/benchmark-live-neural.json'))
+    a=p.parse_args();m=Anticipatory(a.device,offline=a.offline,cpu_threads=a.threads)
+    r=benchmark(m,a.bpm,a.bars,a.windows,a.seed,margin=a.margin)
+    r.update(device=a.device,threads=a.threads,revision=m.revision)
+    a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(json.dumps(r,indent=2))
+    print(json.dumps(r))
+if __name__=='__main__':main()

@@ -14,7 +14,9 @@ def generate_live(model,req,seed,programs,deadline,cancelled=None):
         register=v.register,articulation=v.articulation,tension=v.tension,density=v.density,flow=v.flow,
         program_priors=role_priors(programs),max_events=256,fast=True,deadline=deadline,cancelled=cancelled)
     stats=dict(getattr(model,'last_stats',{}))
-    stats['deadline_met']=time.monotonic()<=deadline
+    stats['deadline_margin_seconds']=deadline-time.monotonic()
+    stats['deadline_met']=stats['deadline_margin_seconds']>=0
+    stats['rtf']=stats.get('seconds',0.)/req.seconds
     stats['requested_sequence']=req.sequence
     # An incomplete decoding must not masquerade as a completed musical phrase.
     if stats.get('stop')!='horizon' or not stats['deadline_met'] or (cancelled and cancelled()):

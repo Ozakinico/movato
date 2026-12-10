@@ -144,3 +144,4 @@ AIの既定生成窓は2小節（--ai-window 1/2/4）、--static-mixでCC11/パ�
 
 ## 低遅延Neural Live（比較モード）
 `python live.py --neural-live --bars 2 --soundfont ~/movato-sounds/generaluser.sf2 --ensemble chamber`。品質Directorではなく1回の多楽器推論、次境界までの締切を守る。ログにneural_inferenceとphrase source（model/bridge/fallback）。bridgeは前の生成素材を再使用、直接音は繰り返さない。実機性能未確認。
+性能計測: `python benchmark_inference.py --device cpu --threads 2` と `python benchmark_live_neural.py --device cpu --threads 2 --bpm 108 --windows 6`。後者は同じworkerで履歴付きdeadlineを計測（実音声/カメラなし）。MPS比較可能。

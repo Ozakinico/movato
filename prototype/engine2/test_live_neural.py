@@ -42,3 +42,10 @@ class LiveNeuralTests(unittest.TestCase):
         p.boundary=10.5
         result=p.take(10.45,v,lambda *_:())
         self.assertEqual(result.source,'fallback')
+
+    def test_benchmark_counts_only_sustained_windows(self):
+        from benchmark_live_neural import benchmark
+        r=benchmark(Fake(),windows=3)
+        self.assertEqual(r['ai_windows'],3)
+        self.assertEqual(r['bridge_windows'],0)
+        self.assertEqual(len(r['rows']),3)
