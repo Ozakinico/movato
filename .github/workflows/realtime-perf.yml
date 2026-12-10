@@ -6,6 +6,9 @@ on:
       - 'prototype/engine2/**'
       - '.github/workflows/realtime-perf.yml'
   workflow_dispatch:
+concurrency:
+  group: realtime-perf-${{ github.ref }}
+  cancel-in-progress: true
 permissions:
   contents: read
 jobs:
@@ -29,7 +32,7 @@ jobs:
       - run: python benchmark_live_neural.py --windows 6 --bpm 144 --output auditions/realtime-144.json
         env:
           OMP_NUM_THREADS: '2'
-      - run: python benchmark_live_neural.py --context-mode sketch --role-balance 2 --windows 6 --bpm 108 --include-notes --output auditions/realtime-structured.json
+      - run: python benchmark_live_neural.py --context-mode sketch --role-balance 2 --role-mix .4 --phrase-shape 2 --windows 6 --bpm 108 --include-notes --output auditions/realtime-structured.json
         env:
           OMP_NUM_THREADS: '2'
       - uses: actions/upload-artifact@v4
@@ -54,10 +57,11 @@ jobs:
       - run: python -m unittest -v test_sampling test_live_neural test_live_budget
       - run: python benchmark_backend.py --device mlx --events 12 --require-parity --output auditions/mlx-parity.json
       - run: python benchmark_backend.py --device mlx --precision float16 --mlx-cache block --mlx-fused --prefix-events 32 --events 24 --require-parity --output auditions/mlx-fused-parity.json
-      - run: python benchmark_verification.py --prefix-events 32 --events 24 --output auditions/mlx-verification.json
+      - run: python benchmark_verification.py --prefix-events 32 --events 24 --blocks 1 2 --require-parity --output auditions/mlx-verification.json
       - run: python benchmark_backend.py --device mlx --bits 8 --events 12 --output auditions/mlx-int8.json
       - run: python benchmark_backend.py --device mlx --bits 4 --events 12 --output auditions/mlx-int4.json
-      - run: python benchmark_live_neural.py --device mlx --windows 6 --output auditions/mlx-live.json
+      - run: python benchmark_live_neural.py --device mlx --precision float16 --mlx-cache block --context-mode sketch --role-balance 2 --role-mix .4 --phrase-shape 2 --speculative-duration --windows 6 --output auditions/mlx-live-adaptive-spec.json
+      - run: python benchmark_backend.py --device mlx --precision float16 --mlx-cache block --bits 8 --mlx-quant-scope mlp --events 12 --output auditions/mlx-int8-mlp.json
       - uses: actions/upload-artifact@v4
         if: always()
         with:
