@@ -65,7 +65,7 @@ def benchmark(model,bpm=108,bars=2,windows=6,seed=42,programs=(40,42,48,73,60),m
     calls=sum(x.get('forward_calls',0) for x in rows)
     elapsed=sum(x.get('seconds',0.) for x in rows)
     forward=sum(x.get('forward_host_seconds',0.) for x in rows)
-    return dict(speculative=speculative,draft_attempts=sum(x.get('draft_attempts',0) for x in rows),draft_accepted=sum(x.get('draft_accepted',0) for x in rows),context_mode=context_mode,role_balance=balance,role_mix=role_mix,phrase_shape=phrase_shape,history_mode=history_mode,total_generated_events=event_count,total_forward_calls=calls,events_per_second=event_count/elapsed if elapsed else None,forward_calls_per_second=calls/elapsed if elapsed else None,mean_forward_ms=1000*forward/calls if calls else None,p95_rtf=rtf[math.ceil(.95*len(rtf))-1],median_seconds=statistics.median(x['seconds'] for x in rows),deadline_fraction=sum(x['deadline_met'] for x in rows)/windows,bpm=bpm,bars=bars,phrase_seconds=duration,deadline_seconds=duration-margin,
+    return dict(worker_median_rtf=statistics.median(x['worker_seconds']/duration for x in rows),speculative=speculative,draft_attempts=sum(x.get('draft_attempts',0) for x in rows),draft_accepted=sum(x.get('draft_accepted',0) for x in rows),context_mode=context_mode,role_balance=balance,role_mix=role_mix,phrase_shape=phrase_shape,history_mode=history_mode,total_generated_events=event_count,total_forward_calls=calls,events_per_second=event_count/elapsed if elapsed else None,forward_calls_per_second=calls/elapsed if elapsed else None,mean_forward_ms=1000*forward/calls if calls else None,p95_rtf=rtf[math.ceil(.95*len(rtf))-1],median_seconds=statistics.median(x['seconds'] for x in rows),deadline_fraction=sum(x['deadline_met'] for x in rows)/windows,bpm=bpm,bars=bars,phrase_seconds=duration,deadline_seconds=duration-margin,
         windows=windows,ai_windows=p.model_phrases-1,bridge_windows=p.fallback_phrases,
         ai_fraction=(p.model_phrases-1)/windows,median_rtf=statistics.median(x['rtf'] for x in rows),
         max_rtf=max(x['rtf'] for x in rows),rows=rows,
@@ -98,5 +98,5 @@ def main():
     r.update(seed=a.seed,device=a.device,precision=a.precision,bits=a.bits,mlx_cache=a.mlx_cache,mlx_fused=a.mlx_fused,mlx_quant_scope=a.mlx_quant_scope,threads=a.threads,revision=m.revision)
     a.output.parent.mkdir(parents=True,exist_ok=True);a.output.write_text(json.dumps(r,indent=2))
     print(json.dumps({**r,'rows':[{k:v for k,v in x.items() if k!='notes'} for x in r['rows']]}))
-    if a.require_target and (a.windows<100 or r['median_rtf']>.3 or r['ai_fraction']<.99):raise SystemExit(1)
+    if a.require_target and (a.windows<100 or r['median_rtf']>.3 or r['worker_median_rtf']>.3 or r['ai_fraction']<.99):raise SystemExit(1)
 if __name__=='__main__':main()
