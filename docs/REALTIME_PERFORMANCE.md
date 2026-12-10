@@ -176,3 +176,34 @@ combined-fused holdout seed 1042、100窓: median RTF .20861 (0.927秒)、P95 .5
     python benchmark_verification.py --blocks 1 2 3 6 12 --require-parity --output auditions/verification-v2.json
 
 Apple runnerが利用できない場合、M2で実機検証する。目標は維持し、最終判定はcamera/audio同時稼働と聴感試験後。
+
+
+### V2 M2実機レビューと統合演奏フェーズへの移行
+
+2026-12-10のM2実機: test_sampling/test_live_neural/test_live_budget 28/28 pass（MLX/MPS含む）。3 seed × 12窓で adaptive-shape はAI 36/36、median RTF .194986、P95 .345879、最悪seed単一楽器率0、短音率.031384。Adaptive Mixも36/36だがmedian .231661、最悪短音率.084275。Adaptive Fused 36/36、median .205909、最悪短音率.035439。Adaptiveは35/36（seed44、217 eventでdeadline）、Adaptive Specは34/36（seed42、horizonだが0 eventで2回不採用）。Combined Fusedのseed43単一楽器率1、seed44短音率.584843は残る。
+
+採用方式 adaptive-shape = MLX FP16 block、sketch、role_balance=2、role_mix=0、phrase_shape=2、non-fused、非量子化、非投機。holdout結果:
+
+| BPM / seed | AI | median RTF | worker median RTF | P95 RTF | min margin | single program | short notes |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| 108 / 1042 | 100/100 | .235646 | .235910 | .377307 | 2.060s | 0 | .015008 |
+| 144 / 1043 | 100/100 | .225153 | .225436 | .376139 | .898s | 0 | .041518 |
+
+両方とも論理transportで性能目標合格。200/200は観測値であり任意の曲や実演奏での保証ではない。FP16/fused固定trace 183.58/190.65 t/sでparity合格。全体/部分INT8（MLP max KL .002283、attention .002639、head .001350）、INT4は既存基準不合格。投機音価の受理907/1549=58.55%、短時間採用率94.4%、median RTF .22937。固定2-token検証338.64 t/sとparityは合格したが実生成で改善なし。これらは実験オプションに残す。量子化・投機に追加投資する前に統合演奏を検証。
+
+#### 実演奏の標準候補と新機能
+
+明示的な `--preset adaptive-shape-m2` を追加。上記モデル設定、chamber、2小節、固定テンポ（従来既定）を使用。最初の比較は自動ドラムをoff、生成音の強制グリッド整列をoffにしてベンチマークの生成タイミングに近づける。実機ではDirector調性、身体入力、音源再生、playable range処理等が加わる。既存のCLI既定値は変更していない。プリセットを指定しない従来の実行方法も維持。継続的な小さなenergy変化でprofile境界をまたぐ場合（差<=.15）はstrict neural requestを破棄しない。その他の大きな意図差、epoch、target shift等は従来どおり不採用。実際の音質や意図反映は未検証。
+
+`--trial-windows N` は最初の起動フレーズ1つを除いてN区間をスケジュールし、最終区間の終了後に停止。 `--guided-trial` は自然な動き、小さく滑らか、広く滑らか、低い手、高い手、鋭い動き、連続的な滑らかさ、自由演奏の8タスクを表示する。自動でIntentを変更する機能ではない。比較上の補助で、タスク順序は固定、個々の動作の因果効果や聴感品質を証明しない。実験時はモデルready表示を待ち、Enterで開始。途中のhold/reset/endは統合性能合格判定から除外。
+
+    python live.py --preset adaptive-shape-m2 --bpm 108 --trial-windows 12 --soundfont "$HOME/movato-sounds/generaluser.sf2" --log auditions/live-smoke.json --record auditions/live-smoke
+    python summarize_live_perf.py auditions/live-smoke.json
+    python live.py --preset adaptive-shape-m2 --bpm 108 --trial-windows 100 --guided-trial --seed 1042 --soundfont "$HOME/movato-sounds/generaluser.sf2" --log auditions/live-guided-108.json --record auditions/live-guided-108
+    python summarize_live_perf.py auditions/live-guided-108.json --require-target --output auditions/live-guided-108-summary.json
+
+schema2 log: request/complete/consumed phraseをepochとsequenceで照合。startup、bridge、fallback、stale/empty/intent rejectionを区別。worker RTF、採用区間と全完了試行のRTF、camera frame timing、追跡率、intent差、CC11指令、scheduled music分布、guided task別指標を記録。統合目標は100区間以上、AI>=.99、従来/worker median RTF<=.3、camera/feature samplesあり、audio flags/late=0、callback peak<1、完了済み単一の中断なしtrial、全AI区間のrequest対応、errorなし。旧schemaは診断のみ。追跡率やgesture task結果は追加診断であり別途聴感/操作評価が必要。MIDI/dispatch JSONは実音声録音ではない。camera画像は保存しない。
+
+`--responsive-requests` は別実験として追加。8回成功後、過去24回のworker RTF P95×1.5、実時間最大×1.1、対象区間長×.65、1秒の最大値を計算余裕として確保し、lookahead+.12を加えた時点までrequestを遅らせる。失敗・未準備fallbackで推定をクリアし即時submissionへ戻す。締切や音符数を変えず、身体入力が新しい段階で生成することを目的とする。既定では無効。統合試験に合格後、同じ条件にこのフラグを足してrequest-to-phrase時間と意図差を比較する。性能向上・音質改善は未確認。
+
+現在の研究重点: 統合性能の達成→身体操作への追従性→メロディ/和声/リズム/楽器役割の聴感評価→長期モチーフ・楽曲構成。論理transportの性能達成と実演奏完成を混同しない。
