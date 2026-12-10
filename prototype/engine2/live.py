@@ -367,6 +367,7 @@ def main():
                             controller.intent=replace(v,articulation=.9*v.articulation+.1*(1-hands["right"].openness))
                         pose.draw(image,lm_result,hand_result)
                     else:
+                        if a.independent_expression and expression_sample is not None:pose.draw(image,lm_result,hand_result)
                         count_stroke.update(now,None)
                         right.update(now,0,False)
                         left.update(now,0,False)
@@ -412,7 +413,7 @@ def main():
                     interaction_at=now+.2
                 if now>=telemetry_at:
                     log.append({'performance_sample':budget.telemetry(),'time':now,
-                        'state':controller.state,'held':session.held,'tracked':tracking_ok,'audio_flags':audio.flags,'late_events':audio.scheduler.late,
+                        'state':controller.state,'held':session.held,'tracked':tracking_ok,'pose_ms':motion_ms[0],'hand_ms':motion_ms[1],'hand_count':hand_count,'audio_flags':audio.flags,'late_events':audio.scheduler.late,
                         'callback_load':audio.callback_load,'callback_peak':audio.callback_peak,**audio.callback_diagnostics()})
                     telemetry_at=now+1.
                 if hold_action=='hold' and not gesture:
