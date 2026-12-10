@@ -98,3 +98,13 @@ class LiveNeuralTests(unittest.TestCase):
         self.assertEqual(len(r['rows'][0]['notes']),2)
         self.assertEqual(m.calls[-1]['role_balance'],2.)
         self.assertAlmostEqual(sum(m.calls[-1]['role_targets'].values()),1.)
+
+    def test_adaptive_live_options_propagate(self):
+        from benchmark_live_neural import benchmark
+        m=Fake()
+        r=benchmark(m,windows=3,context_mode='sketch',balance=2.,role_mix=.4,phrase_shape=2.)
+        self.assertEqual(r['ai_windows'],3)
+        self.assertEqual(r['role_mix'],.4)
+        self.assertEqual(r['phrase_shape'],2.)
+        self.assertEqual(m.calls[-1]['role_mix'],.4)
+        self.assertEqual(m.calls[-1]['phrase_shape'],2.)
