@@ -263,3 +263,65 @@ class SamplingTests(unittest.TestCase):
         g._shape(d,1,0,prefix,h)
         self.assertLess(float(d[1]),float(d[20]))
         self.assertTrue(torch.isfinite(d).all())
+
+    def test_speculative_residual_recovers_target_distribution(self):
+        import sys
+        from pathlib import Path
+        sys.path.insert(0,str(Path(__file__).parent/'vendor'))
+        from anticipation.speculative import corrected_sample
+        from unittest.mock import patch
+        p=torch.tensor([.2,.5,.3]);q=torch.tensor([.8,.1,.1])
+        with patch('torch.rand',return_value=torch.tensor(.01)):
+            self.assertEqual(corrected_sample(p,q,0),(0,True))
+        with patch('torch.rand',return_value=torch.tensor(.99)):
+            for _ in range(20):
+                token,accepted=corrected_sample(p,q,0)
+                self.assertFalse(accepted);self.assertIn(token,(1,2))
+        # Acceptance mass min(p,q) plus rejection residual is the target law.
+        self.assertTrue(torch.allclose(torch.minimum(p,q)+(p-q).clamp_min(0),p))
+
+    def test_native_speculation_rollback_and_accept(self):
+        import sys
+        from pathlib import Path
+        sys.path.insert(0,str(Path(__file__).parent/'vendor'))
+        from anticipation.sample import CachedDecoder,SlotProjection
+        from anticipation.vocab import DUR_OFFSET
+        from types import SimpleNamespace
+        class Fake:
+            device='cpu';cache_mode='block'
+            config=SimpleNamespace(vocab_size=55028)
+            def decode_logits(self,ids,past,rows=None):
+                state=list(past or [])+list(ids)
+                return torch.zeros(len(rows)),state
+            def verify_tokens(self,ids,past,rows):
+                return [torch.zeros(len(r)) for r in rows],list(past)+list(ids)
+            def truncate_cache(self,past,length):return past[:length]
+        m=Fake();p=SlotProjection(m,{40,42});d=CachedDecoder(m,p,speculative=True)
+        d.logits([1,2],0,compact=True)
+        self.assertIsNotNone(d.verify_duration([1,2,3],5))
+        self.assertEqual(d.prefix,[1,2,3,DUR_OFFSET+5])
+        d.resolve_duration([1,2,3],False)
+        self.assertEqual(d.past,[1,2,3])
+        d.logits([1,2,3,DUR_OFFSET+6],2,compact=True)
+        self.assertEqual(d.past,[1,2,3,DUR_OFFSET+6])
+        d.verify_duration([1,2,3,DUR_OFFSET+6,7],8)
+        d.resolve_duration([1,2,3,DUR_OFFSET+6,7],True)
+        self.assertEqual(d.past[-1],DUR_OFFSET+8)
+        self.assertEqual(d.draft_attempts,2);self.assertEqual(d.draft_accepted,1)
+
+    def test_mlx_rollback_after_batched_verification(self):
+        try:import mlx.core
+        except ImportError:self.skipTest("optional MLX unavailable")
+        from transformers import GPT2Config,GPT2LMHeadModel
+        from mlx_decoder import MLXDecoder
+        cfg=GPT2Config(vocab_size=128,n_positions=32,n_embd=32,n_layer=2,n_head=4)
+        cfg._attn_implementation='eager'
+        m=MLXDecoder(GPT2LMHeadModel(cfg).eval(),cache_mode='block')
+        m.cache_step=4
+        with torch.inference_mode():
+            _,past=m.decode_logits([1,2,3],None)
+            _,past=m.verify_tokens([4,5],past,[None,None])
+            past=m.truncate_cache(past,4)
+            got,past=m.decode_logits([9],past)
+            expected,_=m.decode_logits([1,2,3,4,9],None)
+            self.assertTrue(torch.allclose(got,expected,atol=2e-4,rtol=1e-3))
