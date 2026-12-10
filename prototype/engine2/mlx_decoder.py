@@ -1,0 +1,104 @@
+"""Optional Apple MLX inference for the pinned GPT-2 checkpoint.
+
+Only transformer/head run in MLX; shared sampling and guidance run on CPU.
+No automatic precision changes or fallback.  Quantization is experimental.
+"""
+import math
+from collections import OrderedDict
+
+class MLXDecoder:
+    device="cpu"
+    def __init__(self, model, precision="float32", bits=0):
+        import mlx.core as mx
+        import mlx.nn as nn
+        import numpy as np
+        self.mx,self.nn,self.np=mx,nn,np
+        self.config=c=model.config
+        if (c.model_type!="gpt2" or c.add_cross_attention or
+            getattr(c,"reorder_and_upcast_attn",False) or
+            c.activation_function not in ("gelu","gelu_new","gelu_pytorch_tanh")):
+            raise ValueError("Unsupported GPT-2 configuration for MLX")
+        if precision not in ("float32","float16") or bits not in (0,4,8):
+            raise ValueError("MLX precision or quantization unsupported")
+        self.dtype=getattr(mx,precision)
+        self.bits=bits
+        self.heads=c.n_head
+        self.width=c.n_embd
+        self.dim=self.width//self.heads
+        self.eps=c.layer_norm_epsilon
+        def arr(t):return mx.array(t.detach().cpu().float().numpy()).astype(self.dtype)
+        def linear(m):
+            # HF Conv1D stores [in,out]; MLX stores [out,in].
+            w=mx.contiguous(arr(m.weight).T)
+            return self._pack(w),arr(m.bias)
+        def norm(m):return arr(m.weight),arr(m.bias)
+        t=model.transformer
+        self.wte,self.wpe=arr(t.wte.weight),arr(t.wpe.weight)
+        if not c.tie_word_embeddings:
+            self.head=arr(model.lm_head.weight)
+        else:
+            self.head=self.wte
+        if model.lm_head.bias is not None:
+            raise ValueError("Unexpected GPT-2 head bias")
+        self.blocks=[(norm(b.ln_1),linear(b.attn.c_attn),linear(b.attn.c_proj),
+                      norm(b.ln_2),linear(b.mlp.c_fc),linear(b.mlp.c_proj)) for b in t.h]
+        self.final=norm(t.ln_f)
+        self.head_cache=OrderedDict()
+        mx.eval(self.wte,self.wpe,self.head,self.blocks,self.final)
+
+    def _pack(self,w):
+        if self.bits:
+            if w.shape[-1]%64:
+                raise ValueError("Quantized weight dimension must be divisible by 64")
+            return tuple(self.mx.quantize(w,group_size=64,bits=self.bits))
+        return w
+
+    def _matmul(self,x,w):
+        if isinstance(w,tuple):
+            return self.mx.quantized_matmul(x,*w,transpose=True,group_size=64,bits=self.bits)
+        return x@w.T
+
+    def _linear(self,x,layer):
+        w,b=layer
+        return self._matmul(x,w)+b
+
+    def _norm(self,x,layer):
+        return self.mx.fast.layer_norm(x,*layer,eps=self.eps)
+
+    def _head(self,rows):
+        key=tuple(rows) if rows is not None else None
+        if key not in self.head_cache:
+            w=self.head if key is None else self.head[self.mx.array(key)]
+            self.head_cache[key]=self._pack(self.mx.contiguous(w))
+            self.mx.eval(self.head_cache[key])
+            if len(self.head_cache)>8:self.head_cache.popitem(last=False)
+        self.head_cache.move_to_end(key)
+        return self.head_cache[key]
+
+    def decode_logits(self,ids,past,rows=None):
+        import torch
+        mx=self.mx
+        offset=0 if past is None else past[0][0].shape[2]
+        n=len(ids)
+        if offset+n>self.config.n_positions:raise ValueError("MLX context overflow")
+        x=(self.wte[mx.array(ids)]+self.wpe[mx.arange(offset,offset+n)])[None,:,:]
+        mask=None if n==1 else mx.arange(offset+n)[None,:]<=mx.arange(offset,offset+n)[:,None]
+        cache=[]
+        for i,(ln1,qkv,proj,ln2,fc,mlp) in enumerate(self.blocks):
+            q,k,v=mx.split(self._linear(self._norm(x,ln1),qkv),3,axis=-1)
+            q,k,v=[a.reshape(1,n,self.heads,self.dim).transpose(0,2,1,3) for a in (q,k,v)]
+            if past is not None:
+                k=mx.concatenate((past[i][0],k),axis=2)
+                v=mx.concatenate((past[i][1],v),axis=2)
+            cache.append((k,v))
+            scale=self.dim**-.5 if self.config.scale_attn_weights else 1.
+            if self.config.scale_attn_by_inverse_layer_idx:scale/=i+1
+            a=mx.fast.scaled_dot_product_attention(q,k,v,scale=scale,mask=mask)
+            x=x+self._linear(a.transpose(0,2,1,3).reshape(1,n,self.width),proj)
+            h=self._linear(self._norm(x,ln2),fc)
+            h=self.nn.gelu(h) if self.config.activation_function=="gelu" else self.nn.gelu_approx(h)
+            x=x+self._linear(h,mlp)
+        logits=self._matmul(self._norm(x,self.final)[0,-1],self._head(rows))
+        mx.eval(logits,cache)
+        # One explicit synchronization; no per-mask GPU transfers.
+        return torch.from_numpy(self.np.array(logits,dtype=self.np.float32,copy=True)),cache
