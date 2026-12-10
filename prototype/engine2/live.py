@@ -117,6 +117,7 @@ def main():
     p.add_argument("--role-balance",type=float,default=0.)
     p.add_argument("--role-mix",type=float,default=0.)
     p.add_argument("--phrase-shape",type=float,default=0.)
+    p.add_argument("--speculative-duration",action="store_true")
     p.add_argument("--mlx-quant-scope",choices=("all","mlp","attention","head"),default="all")
     p.add_argument("--mlx-fused",action="store_true")
     p.add_argument("--mlx-cache",choices=("concat","block"),default="concat")
@@ -154,6 +155,7 @@ def main():
     p.add_argument("--record",type=Path,help="optional MIDI and dispatched-note JSON recording base path")
     p.add_argument("--log",type=Path,default=Path("auditions/live.json"))
     a=p.parse_args()
+    if a.speculative_duration and (a.device!='mlx' or a.mlx_cache!='block'):p.error('speculation requires MLX block cache')
     if not 0<=a.role_mix<=1 or not 0<=a.phrase_shape<=4:p.error('invalid adaptive guide')
     if not 0<=a.role_balance<=4:p.error('--role-balance must be 0–4')
     if a.bits and a.device!="mlx":p.error("--bits requires --device mlx")
@@ -242,7 +244,7 @@ def main():
             from models import Anticipatory
             loading=worker.submit(Anticipatory,a.device,None,a.offline,a.ai_threads,a.precision,a.bits,mlx_cache=a.mlx_cache,mlx_fused=a.mlx_fused,mlx_quant_scope=a.mlx_quant_scope)
         with LiveAudio(a.soundfont,audio_programs,a.rate,a.block,quality=a.quality,patches=patches,sfizz_lib=a.sfizz_lib,max_sfz=a.max_sfz,recorder=recorder) as audio:
-            log.append({"device":a.device,"precision":a.precision,"mlx_cache":a.mlx_cache,"mlx_fused":a.mlx_fused,"mlx_quant_scope":a.mlx_quant_scope,"context_mode":a.context_mode,"role_balance":a.role_balance,"role_mix":a.role_mix,"phrase_shape":a.phrase_shape,"bits":a.bits,"camera":a.camera,"camera_name":camera_device.name if camera_device else None,"camera_backend":camera_device.backend if camera_device else None,"motion":a.motion,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"tempo_mode":a.tempo_mode,"drums":a.drums,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
+            log.append({"device":a.device,"precision":a.precision,"mlx_cache":a.mlx_cache,"mlx_fused":a.mlx_fused,"mlx_quant_scope":a.mlx_quant_scope,"context_mode":a.context_mode,"role_balance":a.role_balance,"role_mix":a.role_mix,"phrase_shape":a.phrase_shape,"speculative":a.speculative_duration,"bits":a.bits,"camera":a.camera,"camera_name":camera_device.name if camera_device else None,"camera_backend":camera_device.backend if camera_device else None,"motion":a.motion,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"tempo_mode":a.tempo_mode,"drums":a.drums,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
             session=Session(controller,planner,director,expression,ending,audio,patches,log.append)
             while True:
                 hits=[]
@@ -520,7 +522,7 @@ def main():
                             pending_req=req
                             if a.neural_live:
                                 epoch=req.epoch
-                                future=worker.submit(generate_live,model,req,(performance_seed+req.sequence)%2**32,tuple(a.programs),req.target-lookahead,lambda epoch=epoch,target=req.target:planner.epoch!=epoch or planner.boundary is None or abs(planner.boundary-target)>.12,context_mode=a.context_mode,balance=a.role_balance,role_mix=a.role_mix,phrase_shape=a.phrase_shape)
+                                future=worker.submit(generate_live,model,req,(performance_seed+req.sequence)%2**32,tuple(a.programs),req.target-lookahead,lambda epoch=epoch,target=req.target:planner.epoch!=epoch or planner.boundary is None or abs(planner.boundary-target)>.12,context_mode=a.context_mode,balance=a.role_balance,role_mix=a.role_mix,phrase_shape=a.phrase_shape,speculative=a.speculative_duration)
                             else:future=worker.submit(generate if a.legacy_composer else generate_ideas,model,req,(performance_seed+req.sequence)%2**32,tuple(a.programs))
                             model_status="generating"
                     controller.tick(time.monotonic())
