@@ -4,6 +4,7 @@ The model owns pitch classes, attacks and nominal durations. The performer owns
 dynamics, articulation and role balance. No new notes, no sampling on audio thread.
 """
 from dataclasses import dataclass
+from collections import deque
 import math
 
 def clamp(x,lo=0.,hi=1.):
@@ -22,8 +23,8 @@ def from_motion(intent,features):
     # Faster than the phrase-intent follower; all values are body-relative.
     speed=clamp(features.speed/2.4)
     spread=features.spread
-    energy=clamp(.12+.58*spread+.30*speed) if spread is not None else clamp(.20+.65*speed)
-    articulation=clamp(.10+.70*features.sharpness+.20*speed)
+    energy=clamp(.06+.52*spread+.52*speed) if spread is not None else clamp(.12+.80*speed)
+    articulation=clamp(.05+1.10*features.sharpness+.25*speed)
     return Touch(energy,clamp(features.height),clamp(intent.density),articulation)
 
 class TouchEngine:
@@ -44,6 +45,8 @@ class TouchEngine:
         self.attacks=0
         self.gated=0
         self.max_control_age=0.
+        self.pending_observation=None
+        self.control_delays=deque(maxlen=2048)
         self.max_stroke_age=0.
         self.min_cc=127
         self.max_cc=0
@@ -51,7 +54,9 @@ class TouchEngine:
     def update(self,observed,state):
         self.observed=observed
         self.target=state
-        if state is not None:self.updates+=1
+        if state is not None:
+            self.updates+=1
+            self.pending_observation=observed
 
     def stroke(self,observed,strength):
         if self.target is None:return
@@ -66,6 +71,9 @@ class TouchEngine:
         else:target=self.target
         alpha=1-math.exp(-max(0.,dt)/.075)
         self.state=Touch(*(a+(b-a)*alpha for a,b in zip(vars(self.state).values(),vars(target).values())))
+        if self.pending_observation is not None:
+            self.control_delays.append(max(0.,now-self.pending_observation)*1000)
+            self.pending_observation=None
         if self.accent_at is not None:
             self.max_stroke_age=max(self.max_stroke_age,max(0.,now-self.accent_at))
             self.accent_at=None
@@ -100,7 +108,11 @@ class TouchEngine:
         return v,length
 
     def diagnostics(self):
+        delays=sorted(self.control_delays)
         return dict(control_updates=self.updates,stroke_count=self.stroke_count,
+                    control_to_callback_samples=len(delays),
+                    control_to_callback_median_ms=delays[len(delays)//2] if delays else None,
+                    control_to_callback_p95_ms=delays[math.ceil(.95*len(delays))-1] if delays else None,
                     adapted_attacks=self.attacks,shortened_attacks=self.gated,
                     max_control_age_ms=1000*self.max_control_age if self.attacks else None,
                     max_stroke_dispatch_age_ms=1000*self.max_stroke_age if self.stroke_count else None,
