@@ -215,3 +215,49 @@ class PerformerTests(unittest.TestCase):
         self.assertEqual(guided[guided.index('--trial-windows')+1],'48')
         self.assertEqual(guided[guided.index('--seed')+1],'1042')
         self.assertEqual(guided[guided.index('--log')+1],'/tmp/take-perf.json')
+
+
+    def test_metronome_toggles_without_polluting_midi_or_synthesis(self):
+        r=Recorder();s=Scheduler(1000,[40],r);f=Synth()
+        s.beat(1.025,True)
+        s.beat(1.125,False)
+        s.beat(1.225,False)
+        s.metronome(True)
+        s.block(1.,100,f,lambda *_:None)
+        self.assertEqual(s.click_offsets,[(25,True)])
+        s.metronome(False)
+        s.block(1.1,100,f,lambda *_:None)
+        self.assertEqual(s.click_offsets,[])
+        s.metronome(True)
+        s.block(1.2,100,f,lambda *_:None)
+        self.assertEqual(s.click_offsets,[(25,False)])
+        r.drain()
+        self.assertEqual(r.notes,[])
+        self.assertEqual(s.late,0)
+        s.beat(1.325)
+        s.reset()
+        s.block(1.3,100,f,lambda *_:None)
+        self.assertEqual(s.click_offsets,[])
+
+    def test_click_mixer_carries_tail_and_silences_when_disabled(self):
+        import numpy as np
+        from live_audio import ClickMixer
+        mixer=ClickMixer(48000)
+        out=np.zeros((1024,2),dtype=np.float32)
+        mixer.mix(out,[(1000,True)],True)
+        self.assertFalse(out[:1000].any())
+        self.assertTrue(out[1000:].any())
+        self.assertIsNotNone(mixer.tail)
+        out[:]=0
+        mixer.mix(out,[],True)
+        self.assertTrue(out.any())
+        out[:]=0
+        mixer.mix(out,[],False)
+        self.assertFalse(out.any())
+        self.assertIsNone(mixer.tail)
+
+    def test_launcher_metronome_and_wrist_only_flags(self):
+        from perform import build_command
+        command=build_command(soundfont=Path('/tmp/sf.sf2'),base=Path('/tmp/take'),metronome=True,no_hands=True)
+        self.assertIn('--metronome',command)
+        self.assertIn('--no-hands',command)
