@@ -110,13 +110,14 @@ class LiveBudgetTests(unittest.TestCase):
         self.assertIsNone(b.request_lead(4.,.32,floor=.35))
 
     def test_callback_diagnostics_do_not_hide_overrun(self):
-        from live_audio import LiveAudio
+        from live_audio import LiveAudio,ClickMixer
         from types import SimpleNamespace
         from unittest.mock import patch
         a=LiveAudio.__new__(LiveAudio)
         a.rate=48000;a.flags=0;a.callback_load=0.;a.callback_peak=0.
         a.callback_count=0;a.callback_overruns=0;a.callback_worst=None
-        a.synth=None;a.scheduler=SimpleNamespace(block=lambda *args:None)
+        a.synth=None;a.scheduler=SimpleNamespace(block=lambda *args:None,click_offsets=[],metronome_enabled=False)
+        a.click_mixer=ClickMixer(a.rate)
         with patch('live_audio.time.perf_counter',side_effect=[0.,.03,.04,.041]):
             a.callback(None,1024,SimpleNamespace(outputBufferDacTime=0),False)
             a.callback(None,1024,SimpleNamespace(outputBufferDacTime=0),False)
