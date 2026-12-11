@@ -32,6 +32,8 @@ class Scheduler:
         from performer_touch import TouchEngine
         self.touch=TouchEngine(tuple(p for p in touch_programs if p in self.programs)) if touch_programs else None
         self.touch_feedback=None
+        self.metronome_enabled=False
+        self.click_offsets=[]
 
     def trace(self,t,kind,ch,pitch,velocity=0,direct=False):
         if self.recorder is not None:
@@ -70,8 +72,15 @@ class Scheduler:
         if self.touch is not None:
             self.commands.put(('touch',self.epoch,observed,state,strength))
 
+    def metronome(self,enabled):
+        self.commands.put(('metronome',bool(enabled)))
+
+    def beat(self,at,accent=False):
+        self.commands.put(('beat',self.epoch,at,bool(accent),next(self.ids)))
+
     def block(self,start,frames,synth,write):
         # start and event times share PortAudio stream/DAC clock.
+        self.click_offsets=[]
         while True:
             try:
                 cmd=self.commands.get_nowait()
@@ -141,6 +150,14 @@ class Scheduler:
                 self.direct_ids.clear()
                 self.user_ids.clear()
                 if self.touch is not None:self.touch.reset()
+            elif cmd[0]=='metronome':
+                self.metronome_enabled=cmd[1]
+            elif cmd[0]=='beat':
+                _,epoch,at,accent,ident=cmd
+                if epoch==self.epoch and at>=start:
+                    e=(at,2,ident,-1,int(accent),0,None)
+                    if self.hold_anchor is not None and at>self.hold_anchor:self.held.append(e)
+                    else:heapq.heappush(self.events,e)
             elif cmd[0]=='touch':
                 _,epoch,observed,state,strength=cmd
                 if epoch==self.epoch and self.touch is not None:
@@ -206,6 +223,9 @@ class Scheduler:
                     self.trace(actual,'off',active_ch,active_pitch)
                 self.active.clear()
                 continue
+            if on==2:
+                if self.metronome_enabled and at>=start and offset<frames:self.click_offsets.append((offset,bool(pitch)))
+                continue
             key=(ch,pitch)
             if on:
                 # Transform only generated pitched notes at their actual attack.
@@ -246,6 +266,32 @@ class Scheduler:
         self.last_block_end=end
 
 
+class ClickMixer:
+    """Monitor-only click; independent of SoundFont, MIDI recorder and AI history."""
+    def __init__(self,rate):
+        import numpy as np
+        t=np.arange(max(1,round(rate*.026)))/rate
+        envelope=np.minimum(1.,t/.001)*np.exp(-t/.0055)
+        self.waveforms=tuple((gain*np.sin(2*np.pi*hz*t)*envelope).astype(np.float32) for hz,gain in ((880,.035),(1320,.05)))
+        self.tail=None
+
+    def mix(self,out,clicks,enabled):
+        import numpy as np
+        if not enabled:
+            self.tail=None;return
+        if self.tail is None and not clicks:return
+        if self.tail is not None:
+            n=min(len(out),len(self.tail));out[:n]+=self.tail[:n,None]
+            self.tail=self.tail[n:] if n<len(self.tail) else None
+        for offset,accent in clicks:
+            wave=self.waveforms[int(accent)]
+            n=min(len(out)-offset,len(wave))
+            if n<=0:continue
+            out[offset:offset+n]+=wave[:n,None]
+            if n<len(wave):self.tail=wave[n:]
+        np.clip(out,-1.,1.,out=out)
+
+
 class LiveAudio:
     def __init__(self,soundfont,programs,rate=48000,block=256,*,quality="light",patches=None,sfizz_lib=None,max_sfz=3,recorder=None,preload_sf2=False,role_seating=False,touch_programs=()):
         import sounddevice as sd
@@ -253,6 +299,7 @@ class LiveAudio:
         self.rate=rate
         self.block_size=block
         self.scheduler=Scheduler(rate,programs,recorder,touch_programs=touch_programs)
+        self.click_mixer=ClickMixer(rate)
         self.synth=Bank(soundfont,self.scheduler.channels,rate,block,quality,patches,sfizz_lib,max_sfz,preload_sf2=preload_sf2,role_seating=role_seating)
         self.flags=0
         self.callback_load=0.
@@ -274,6 +321,7 @@ class LiveAudio:
         def write(a,b,samples):
             outdata[a:b]=samples
         self.scheduler.block(timing.outputBufferDacTime,frames,self.synth,write)
+        self.click_mixer.mix(outdata,self.scheduler.click_offsets,self.scheduler.metronome_enabled)
         load=(time.perf_counter()-begin)*self.rate/max(1,frames)
         self.callback_load=.95*self.callback_load+.05*load
         self.callback_count+=1
@@ -296,6 +344,13 @@ class LiveAudio:
     def schedule(self,at,note,style=None):
         target=self.stream.time+(at-time.monotonic())
         self.scheduler.note(target,note.duration,note.pitch,note.program,note.velocity,style,user=note.locked)
+
+    def metronome(self,enabled):
+        self.scheduler.metronome(enabled)
+
+    def schedule_beat(self,at,accent=False):
+        target=self.stream.time+(at-time.monotonic())
+        self.scheduler.beat(target,accent)
 
     def expression(self,values,exclude=()):
         for program in self.scheduler.programs:
