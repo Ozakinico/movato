@@ -212,6 +212,10 @@ class Scheduler:
         end=start+frames/self.rate
         while self.events and self.events[0][0]<end:
             at,on,ident,ch,pitch,vel,style=heapq.heappop(self.events)
+            if on==2:
+                if self.metronome_enabled and at>=start:
+                    self.click_offsets.append((min(frames-1,max(0,round((at-start)*self.rate))),bool(pitch)))
+                continue
             offset=max(pos,min(frames,round((at-start)*self.rate)))
             if offset>pos:
                 write(pos,offset,synth.get_samples(offset-pos))
@@ -222,9 +226,6 @@ class Scheduler:
                     synth.noteoff(active_ch,active_pitch)
                     self.trace(actual,'off',active_ch,active_pitch)
                 self.active.clear()
-                continue
-            if on==2:
-                if self.metronome_enabled and at>=start and offset<frames:self.click_offsets.append((offset,bool(pitch)))
                 continue
             key=(ch,pitch)
             if on:
