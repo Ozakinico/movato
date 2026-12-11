@@ -106,7 +106,7 @@ def panel(cv,image,controller,planner,now,held,drums,last_hit,status,debug=False
 
 
 def performance_panel(cv,image,controller,planner,now,held,*,tracked,usable,arms,model_status,model_ready,
-                      trial=None,debug=False,details=(),guided=False,manual=False,japanese_font=None,performer_state=None,performer_mode=False,calibration_prompt=None,calibration_status=None,calibrated_axes=()):
+                      trial=None,debug=False,details=(),guided=False,manual=False,japanese_font=None,performer_state=None,performer_mode=False,calibration_prompt=None,calibration_status=None,calibrated_axes=(),output_feedback=None):
     """Performer-facing HUD. Show measured control state, not invented feedback.
     Debug overlay remains available independently. No camera-image persistence."""
     import numpy as np
@@ -194,6 +194,12 @@ def performance_panel(cv,image,controller,planner,now,held,*,tracked,usable,arms
         cv.rectangle(ui,(x,137),(x+cell-13,144),dim,-1)
         width=round((cell-13)*max(0.,min(1.,value)))
         if width:cv.rectangle(ui,(x,137),(x+width,144),mint if usable else muted,-1)
+    if performer_mode and state=='PERFORMING' and output_feedback is not None:
+        active,cc,accent=output_feedback
+        value='–' if cc is None else str(cc)
+        message=(f'発音中 {active} 音 / 強弱出力 {value} / アクセント {round(accent*100)}%' if ja
+                 else f'Active notes {active} / Expression {value} / Accent {round(accent*100)}%')
+        label(message,18,162,.42,mint if active else muted)
     if ja:
         label('Enter 開始 / Q 中断 / Z 詳細' if guided else 'Enter 開始 / V 一時停止 / E 終了準備 / X 終了 / Q 終了 / Z 詳細',18,179,.43,muted)
         label('K：調整（任意） / Q：終了' if performer_mode and state=='STANDBY' else '指示に合わせて動く・終了まで続ける（途中終了は Q）' if guided else 'キーボード操作' if manual else 'ジェスチャーとキーボードで操作',18,197,.39,muted)
