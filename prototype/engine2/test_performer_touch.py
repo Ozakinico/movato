@@ -186,3 +186,32 @@ class PerformerTests(unittest.TestCase):
         self.assertEqual(p.prompt(42.6,True)[0],'2/4')
         p.cancel()
         self.assertIsNone(p.prompt(43.,True))
+
+
+    def test_dispatch_feedback_tracks_notes_not_reverb_or_direct_notes(self):
+        s=Scheduler(1000,[40,42,73],touch_programs=(40,42));f=Synth()
+        s.performer_control(1.,Touch(.8,.5,.5,.1),.6)
+        s.note(1.,.2,60,40,80)
+        s.note(1.,.5,64,73,80,user=True)
+        s.block(1.,100,f,lambda *_:None)
+        active,cc,accent=s.touch_feedback
+        self.assertEqual(active,1)
+        self.assertEqual(cc,s.touch.cc[40])
+        self.assertGreater(accent,0.)
+        s.block(1.1,200,f,lambda *_:None)
+        self.assertEqual(s.touch_feedback[0],0)
+
+    def test_product_launcher_free_and_guided_are_separate(self):
+        from perform import build_command
+        p=Path('/tmp/take')
+        free=build_command(soundfont=Path('/tmp/sf.sf2'),base=p)
+        self.assertIn('--manual-transport',free)
+        self.assertIn('--protect-output',free)
+        self.assertNotIn('--record',free)
+        self.assertNotIn('--guided-trial',free)
+        guided=build_command(soundfont=Path('/tmp/sf.sf2'),base=p,guided=True,seed=1042)
+        self.assertIn('--record',guided)
+        self.assertIn('--guided-trial',guided)
+        self.assertEqual(guided[guided.index('--trial-windows')+1],'48')
+        self.assertEqual(guided[guided.index('--seed')+1],'1042')
+        self.assertEqual(guided[guided.index('--log')+1],'/tmp/take-perf.json')
