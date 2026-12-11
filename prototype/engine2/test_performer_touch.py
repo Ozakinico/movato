@@ -142,3 +142,47 @@ class PerformerTests(unittest.TestCase):
         self.assertLessEqual(max(n.end for n in fitted),1.3+1e-8)
         self.assertAlmostEqual(fitted[1].start/fitted[2].start,.5)
         self.assertEqual(fit_live_theme(theme,4.,120),theme)
+
+
+    def test_range_calibration_maps_comfortable_movements_without_inventing_arms(self):
+        from performer_calibration import PerformanceCalibration
+        from motion_expression import Features
+        p=PerformanceCalibration()
+        p.begin(0.)
+        for i in range(4):
+            for j in range(20):
+                t=i*2.5+.4+j*.08
+                f=Features(.2 if i==0 else .6,.25+.5*j/19 if i==2 else .5,
+                           .2 if i==0 else .3+1.4*j/19,.1,.5,None)
+                self.assertIsNone(p.update(t,f,True))
+        result=p.update(10.,None,False)
+        self.assertEqual(result.axes,('spread','height','speed'))
+        self.assertFalse(p.active)
+        low=result.apply(Features(.2,.25,.2,.1,.5,None))
+        high=result.apply(Features(.6,.75,1.7,.1,.5,None))
+        self.assertLess(low.spread,.1)
+        self.assertGreater(high.spread,.9)
+        self.assertLess(low.height,.1)
+        self.assertGreater(high.height,.9)
+        self.assertGreater(high.speed,2.)
+        self.assertIsNone(result.apply(replace(high,spread=None)).spread)
+        self.assertIsNone(result.apply(None))
+
+    def test_calibration_rejects_missing_or_flat_observations(self):
+        from performer_calibration import PerformanceCalibration
+        from motion_expression import Features
+        p=PerformanceCalibration()
+        p.begin(0.)
+        for i in range(4):
+            for j in range(20):
+                p.update(i*2.5+.4+j*.08,Features(.3,.5,.2,.1,.5,None),i!=1)
+        self.assertEqual(p.update(10.,None,False).axes,())
+        p.begin(20.)
+        for i in range(4):
+            for j in range(20):
+                p.update(20.+i*2.5+.4+j*.08,Features(.3,.5,.2,.1,.5,None),True)
+        self.assertEqual(p.update(30.,None,False).axes,())
+        p.begin(40.)
+        self.assertEqual(p.prompt(42.6,True)[0],'2/4')
+        p.cancel()
+        self.assertIsNone(p.prompt(43.,True))
