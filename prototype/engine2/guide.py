@@ -106,7 +106,7 @@ def panel(cv,image,controller,planner,now,held,drums,last_hit,status,debug=False
 
 
 def performance_panel(cv,image,controller,planner,now,held,*,tracked,usable,arms,model_status,model_ready,
-                      trial=None,debug=False,details=(),guided=False,manual=False,japanese_font=None,performer_state=None,performer_mode=False):
+                      trial=None,debug=False,details=(),guided=False,manual=False,japanese_font=None,performer_state=None,performer_mode=False,calibration_prompt=None,calibration_status=None,calibrated_axes=()):
     """Performer-facing HUD. Show measured control state, not invented feedback.
     Debug overlay remains available independently. No camera-image persistence."""
     import numpy as np
@@ -166,6 +166,12 @@ def performance_panel(cv,image,controller,planner,now,held,*,tracked,usable,arms
         elif state=='SCHEDULED':message='まもなく演奏が始まります'
         elif state=='ENDING':message='終了準備中：E で取り消す'
         else:message='余韻が消えるまで待つ'
+    if calibration_prompt:
+        message=calibration_prompt[0]+'  '+calibration_prompt[1]
+    elif state=='STANDBY' and performer_mode and model_ready:
+        if calibration_status=='insufficient':message='調整できませんでした：K で再試行、Enter で演奏' if ja else 'Calibration incomplete: K retry / Enter play'
+        elif calibrated_axes:message='動作範囲を調整済み：Enter で開始' if ja else 'Movement range calibrated: Enter start'
+        else:message='Enter で演奏 / K で動作範囲を調整' if ja else 'Enter play / K personalize movement range'
     label(message,18,76,.62,white,2)
     tracking=('KEYBOARD' if arms is None else 'EXPRESSION ACTIVE' if usable else
               'TRACKING / WARMING UP' if tracked else 'SHOW SHOULDERS AND HANDS')
@@ -175,6 +181,7 @@ def performance_panel(cv,image,controller,planner,now,held,*,tracked,usable,arms
     if arms is not None:
         label(f'認識した腕：{arms}/2' if ja else f'{arms}/2 arms   |   {model_status}',w//2,99,.42,muted)
     if trial:label(f'進捗 {trial[0]}' if ja else f'Trial {trial[0]}',w-118,49,.42,muted)
+    if calibration_prompt:label('動作範囲の調整中 / K 中止' if ja else 'CALIBRATION / K cancel',18,49,.44,mint)
     axes=(('DYNAMICS',controller.intent.energy),('REGISTER',controller.intent.register),
           ('DENSITY',controller.intent.density),('ARTICULATION',controller.intent.articulation))
     if performer_state is not None:
@@ -194,6 +201,8 @@ def performance_panel(cv,image,controller,planner,now,held,*,tracked,usable,arms
         label('Enter start   /   Q quit   /   Z details' if guided else
               'Enter start   /   V hold   /   E ending   /   X release   /   Q quit   /   Z details',18,179,.43,muted)
         label('Fixed trial: transport gestures disabled' if guided else 'Keyboard transport' if manual else 'Gesture and keyboard transport',18,197,.39,muted)
+    if performer_mode and state=='STANDBY':
+        label('K：調整（任意） / Q：終了' if ja else 'K optional calibration / Q quit',18,197,.39,muted)
     if debug:
         for i,line in enumerate(details):label(line,18,218+i*19,.40,muted)
     return np.vstack((image,ui))
