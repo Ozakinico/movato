@@ -123,6 +123,7 @@ def main():
     p.add_argument('--responsive-min-seconds',type=float,default=1.)
     p.add_argument('--responsive-floor',type=float,default=.65)
     p.add_argument('--responsive-requests',action=argparse.BooleanOptionalAction,default=False,help='experimental: delay submission using measured inference margin')
+    p.add_argument('--metronome',action=argparse.BooleanOptionalAction,default=False,help='monitor-only beat click (L toggles)')
     p.add_argument('--performance-ui',action=argparse.BooleanOptionalAction,default=False,help='performer-facing status and intent dashboard')
     p.add_argument('--manual-transport',action='store_true',help='keyboard start/end/hold; gestures still shape musical expression')
     p.add_argument('--ui-language',choices=('ja','en'),help='HUD language; Japanese by default in guided trials')
@@ -299,7 +300,8 @@ def main():
             from models import Anticipatory
             loading=worker.submit(Anticipatory,a.device,None,a.offline,a.ai_threads,a.precision,a.bits,mlx_cache=a.mlx_cache,mlx_fused=a.mlx_fused,mlx_quant_scope=a.mlx_quant_scope)
         with LiveAudio(a.soundfont,audio_programs,a.rate,a.block,quality=a.quality,patches=patches,sfizz_lib=a.sfizz_lib,max_sfz=a.max_sfz,recorder=recorder,preload_sf2=a.preload_sf2,role_seating=a.role_seating,touch_programs=a.programs if a.performer_touch else ()) as audio:
-            log.append({"event":"configuration","schema":2,"preset":a.preset,"continuous_intent":a.continuous_intent,"free_generated_timing":a.free_generated_timing,"keyboard":a.keyboard,"bars":a.bars,"bpm":a.bpm,"ensemble":a.ensemble,"programs":list(a.programs),"trial_windows":a.trial_windows,"guided_trial":a.guided_trial,"performance_ui":a.performance_ui,"ui_language":a.ui_language,"manual_transport":a.manual_transport,"responsive_requests":a.responsive_requests,"responsive_floor":a.responsive_floor,"responsive_warmup":a.responsive_warmup,"responsive_min_seconds":a.responsive_min_seconds,"performer_touch":a.performer_touch,"register_voicing":a.register_voicing,"independent_expression":a.independent_expression,"preload_sf2":a.preload_sf2,"role_seating":a.role_seating,"expressive_render":a.expressive_render,"thematic_live":a.thematic_live,"audio_block":a.block,"audio_rate":a.rate,"device":a.device,"precision":a.precision,"mlx_cache":a.mlx_cache,"mlx_fused":a.mlx_fused,"mlx_quant_scope":a.mlx_quant_scope,"context_mode":a.context_mode,"role_balance":a.role_balance,"role_mix":a.role_mix,"phrase_shape":a.phrase_shape,"speculative":a.speculative_duration,"bits":a.bits,"camera":a.camera,"camera_name":camera_device.name if camera_device else None,"camera_backend":camera_device.backend if camera_device else None,"motion":a.motion,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"tempo_mode":a.tempo_mode,"drums":a.drums,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
+            audio.metronome(a.metronome)
+            log.append({"event":"configuration","schema":2,"preset":a.preset,"continuous_intent":a.continuous_intent,"free_generated_timing":a.free_generated_timing,"keyboard":a.keyboard,"bars":a.bars,"bpm":a.bpm,"ensemble":a.ensemble,"programs":list(a.programs),"trial_windows":a.trial_windows,"guided_trial":a.guided_trial,"performance_ui":a.performance_ui,"metronome":a.metronome,"ui_language":a.ui_language,"manual_transport":a.manual_transport,"responsive_requests":a.responsive_requests,"responsive_floor":a.responsive_floor,"responsive_warmup":a.responsive_warmup,"responsive_min_seconds":a.responsive_min_seconds,"performer_touch":a.performer_touch,"register_voicing":a.register_voicing,"independent_expression":a.independent_expression,"preload_sf2":a.preload_sf2,"role_seating":a.role_seating,"expressive_render":a.expressive_render,"thematic_live":a.thematic_live,"audio_block":a.block,"audio_rate":a.rate,"device":a.device,"precision":a.precision,"mlx_cache":a.mlx_cache,"mlx_fused":a.mlx_fused,"mlx_quant_scope":a.mlx_quant_scope,"context_mode":a.context_mode,"role_balance":a.role_balance,"role_mix":a.role_mix,"phrase_shape":a.phrase_shape,"speculative":a.speculative_duration,"bits":a.bits,"camera":a.camera,"camera_name":camera_device.name if camera_device else None,"camera_backend":camera_device.backend if camera_device else None,"motion":a.motion,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"tempo_mode":a.tempo_mode,"drums":a.drums,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
             session=Session(controller,planner,director,expression,ending,audio,patches,log.append)
             while True:
                 hits=[]
@@ -618,6 +620,8 @@ def main():
                         for item in played:
                             n=item.note
                             audio.schedule(phrase.origin+n.start,n,item.style)
+                        for beat in range(planner.bars*4):
+                            audio.schedule_beat(phrase.origin+phrase.seconds*beat/(planner.bars*4),accent=beat%4==0)
                         # Future context uses the actual scheduled notes after range fitting.
                         planner.current=replace(phrase,notes=tuple(x.note for x in played))
                         trial_count+=1
@@ -700,7 +704,7 @@ def main():
                         usable=features is not None and not blocked,arms=None if a.keyboard else sum(p is not None for p in (expression_sample.left,expression_sample.right)) if expression_sample else 0,
                         model_status=model_status,model_ready=model is not None or a.fallback_only,trial=trial,
                         debug=a.debug_ui,details=lines,guided=a.guided_trial,manual=a.manual_transport,japanese_font=japanese_font,performer_state=touch_state,performer_mode=a.performer_touch,
-                         calibration_prompt=range_calibration.prompt(now,japanese_font is not None),calibration_status=range_status,calibrated_axes=range_profile.axes,output_feedback=audio.scheduler.touch_feedback)
+                         calibration_prompt=range_calibration.prompt(now,japanese_font is not None),calibration_status=range_status,calibrated_axes=range_profile.axes,output_feedback=audio.scheduler.touch_feedback,metronome=a.metronome)
                 else:
                     display=panel(cv2,image,controller,planner,now,session.held,a.drums,last_drum,
                         status,a.debug_ui,lines,input_role,session.rearm_block,count_stroke,guided=a.guided_trial)
@@ -712,6 +716,10 @@ def main():
                     log.append({"event":"session_end","trial_finished":completed_trial,"time":now,"audio_flags":audio.flags,"callback_peak":audio.callback_peak,**audio.callback_diagnostics(),"audio_peak":audio.synth.peak,"clipped_blocks":audio.synth.clipped_blocks,"articulation_switches":audio.synth.switches,"deferred_switches":audio.synth.deferred_switches,"late_events":audio.scheduler.late})
                     break
                 if key==ord("z"): a.debug_ui=not a.debug_ui
+                if key==ord("l"):
+                    a.metronome=not a.metronome
+                    audio.metronome(a.metronome)
+                    log.append({"event":"metronome","enabled":a.metronome,"time":now})
                 if not a.guided_trial and key==ord("t") and controller.state=="STANDBY":
                     controller.tempo_dynamic=not controller.tempo_dynamic
                     log.append({'tempo_mode':'follow' if controller.tempo_dynamic else 'fixed','time':now})
