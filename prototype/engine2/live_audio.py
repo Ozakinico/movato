@@ -31,6 +31,7 @@ class Scheduler:
         self.late=0
         from performer_touch import TouchEngine
         self.touch=TouchEngine(tuple(p for p in touch_programs if p in self.programs)) if touch_programs else None
+        self.touch_feedback=None
 
     def trace(self,t,kind,ch,pitch,velocity=0,direct=False):
         if self.recorder is not None:
@@ -236,6 +237,12 @@ class Scheduler:
                     self.active.pop(key,None)
         if pos<frames:
             write(pos,frames,synth.get_samples(frames-pos))
+        if self.touch is not None:
+            # Publish one immutable snapshot from the audio thread. It describes
+            # dispatched MIDI state, not measured acoustic volume or release tails.
+            active=sum(self.program_for_channel[ch] in self.touch.programs and ident not in self.user_ids for (ch,_),ident in self.active.items())
+            lead=self.touch.cc.get(self.touch.programs[0]) if self.touch.programs else None
+            self.touch_feedback=(active,lead,round(self.touch.accent,2))
         self.last_block_end=end
 
 
