@@ -138,7 +138,7 @@ def performance_panel(cv,image,controller,planner,now,held,*,tracked,usable,arms
     states={'STANDBY':'待機','ARMED':'準備','COUNT_IN':'カウント','SCHEDULED':'開始直前','PERFORMING':'演奏中','FERMATA':'一時停止','ENDING':'終了準備','RELEASING':'余韻'}
     label(f'{controller.intent.bpm} BPM   /   {states.get(state,state) if ja else state}',154,27,.56,white)
     sources={'MODEL':'AI生成','BRIDGE':'つなぎ','FALLBACK':'導入・代替','WAITING':'再生待ち'}
-    label(f'{sources.get(source,source) if ja else source}   |   AI {planner.model_phrases}',18,49,.44,mint if source=='MODEL' else muted)
+    if not calibration_prompt:label(f'{sources.get(source,source) if ja else source}   |   AI {planner.model_phrases}',18,49,.44,mint if source=='MODEL' else muted)
     beat,phase=beat_indicator(phrase,now)
     for i in range(4):
         x=w-136+i*31
@@ -196,13 +196,11 @@ def performance_panel(cv,image,controller,planner,now,held,*,tracked,usable,arms
         if width:cv.rectangle(ui,(x,137),(x+width,144),mint if usable else muted,-1)
     if ja:
         label('Enter 開始 / Q 中断 / Z 詳細' if guided else 'Enter 開始 / V 一時停止 / E 終了準備 / X 終了 / Q 終了 / Z 詳細',18,179,.43,muted)
-        label('指示に合わせて動く・終了まで続ける（途中終了は Q）' if guided else 'キーボード操作' if manual else 'ジェスチャーとキーボードで操作',18,197,.39,muted)
+        label('K：調整（任意） / Q：終了' if performer_mode and state=='STANDBY' else '指示に合わせて動く・終了まで続ける（途中終了は Q）' if guided else 'キーボード操作' if manual else 'ジェスチャーとキーボードで操作',18,197,.39,muted)
     else:
         label('Enter start   /   Q quit   /   Z details' if guided else
               'Enter start   /   V hold   /   E ending   /   X release   /   Q quit   /   Z details',18,179,.43,muted)
-        label('Fixed trial: transport gestures disabled' if guided else 'Keyboard transport' if manual else 'Gesture and keyboard transport',18,197,.39,muted)
-    if performer_mode and state=='STANDBY':
-        label('K：調整（任意） / Q：終了' if ja else 'K optional calibration / Q quit',18,197,.39,muted)
+        label('K optional calibration / Q quit' if performer_mode and state=='STANDBY' else 'Fixed trial: transport gestures disabled' if guided else 'Keyboard transport' if manual else 'Gesture and keyboard transport',18,197,.39,muted)
     if debug:
         for i,line in enumerate(details):label(line,18,218+i*19,.40,muted)
     return np.vstack((image,ui))
