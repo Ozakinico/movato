@@ -309,3 +309,20 @@ P0–P2 expressive-m2のM2実機結果は未取得。Linux unit-testsとCPU sust
     python summarize_live_perf.py auditions/live-embodied-v7-perf.json --output auditions/live-embodied-v7-summary.json
 
 成功判断は「動いた瞬間の音の強弱・打点」「止めた時との違い」「自分で表現を生み出せる感覚」と、実機の音声途切れ・生成率・遅延。48窓なので100窓gateの target_met がfalseでも当然。短い窓が音楽の断片化を招く場合は --bars 2 で演奏層を保ったまま検証可能。製品の受入を優先し、従来AIとの比較は必須にしない。
+
+
+### v7実機結果と拍の同期（2026-12-11）
+
+embodied-m2 / 108 BPM / 1 bar / 48窓 / seed1042。完走、47/48 AI、1 bridge (seq38 deadlineを2.57ms超過、worker .776秒)、median RTF .09489、worker .09513、request→phrase 1.246秒。追跡437/440、3軸校正成功、演奏中のfps中央値9.80、pose 26.3ms、hand 36.9ms。callback 7378回、overrun1回（最初のphraseの約29.5秒前）、flags/late/clipping 0。MIDIとdispatchの717音・11799 CC11一致。最大演奏終了時刻108.889秒。入力1051件、59打点、712発音のvelocity/duration適応、412短縮、CC11 34–127。capture read完了→予定DAC callback中央値101.04ms、p95 121.33ms。実際のカメラ露光・物理動作・音源の立ち上がり・音響出力の遅延は未計測。
+
+ユーザー感想: 動作と音楽のつながりは感じるが、難しく拍が合わない。59件の打点観測時刻を最寄り4分音符グリッドと比較した絶対距離中央値141ms、p90 248ms、符号付き中央値+5.6ms。拍に合わせる指示をしていない自由動作を含むため、一定の遅延値や演奏技能の評価ではない。AIのオンセットはfree_generated_timing=trueで拍とは独立した自由な位置も持つ。打点は音の強弱を操作するが音符の開始を決めない。独立した問題として扱う。
+
+- LでメトロノームのON/OFF。既定OFF、--metronomeでON。実際のphrase.beatsから同一DACスケジューラに予約し、4拍目まで鳴らす。小節頭を高いクリックで区別。モニター専用PCM合成音、AI文脈・MIDI・演奏JSONには混ぜない。遅れたクリックは鳴らさない。停止・reset・hold・retimeの既存予約管理を利用。実際の聴感と負荷は未検証。
+- perform.py --no-hands: 既存の手指推定省略を簡単に指定。肩・手首の身体操作を維持、指の開き・pinch等は利用不可。改善幅は実機で確認する。
+- perform.py --beat-grid: 既存align_generatedを選択し16分音符位置に生成オンセットを整える。既定の自由タイミングを維持。身体の打点によって発音時刻を変える機能ではない。
+- 今回はテンポ追従を導入せず、入力レイテンシと拍の視認/聴認を先に検証。現状の1小節生成は単一programに偏った窓6/47を含むため、音楽品質も今後の課題。
+
+    python perform.py --guided --seed 1042 --metronome --no-hands
+    python perform.py --record --metronome --no-hands --beat-grid
+
+最初の試験は自由な音符タイミングを維持し、2番目は任意のグリッド整列を追加した自由演奏。Lでクリックを切替、腕の動きを4分音符に合わせる。比較実験を必須にしない。最新の回帰テストおよび実機確認は別途必要。v7添付ファイル自体は公開リポジトリに保存しない。
