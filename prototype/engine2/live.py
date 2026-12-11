@@ -168,7 +168,7 @@ def main():
     p.add_argument("--left-cue",action="store_true",help="optional shortcut: left downstroke starts at preset BPM")
     p.add_argument("--tempo-mode",choices=("fixed","follow"),default="fixed")
     p.add_argument("--drums",choices=("auto","manual","off"),default="auto")
-    p.add_argument("--free-generated-timing",action="store_true",help="disable generated onset alignment for comparison")
+    p.add_argument("--free-generated-timing",action=argparse.BooleanOptionalAction,default=False,help="disable generated onset alignment for comparison")
     p.add_argument("--debug-ui",action="store_true")
     p.add_argument("--bars",type=int,choices=(1,2,4),default=None)
     p.add_argument("--ensemble",choices=tuple(PRESETS),default="compact")
@@ -301,7 +301,7 @@ def main():
             loading=worker.submit(Anticipatory,a.device,None,a.offline,a.ai_threads,a.precision,a.bits,mlx_cache=a.mlx_cache,mlx_fused=a.mlx_fused,mlx_quant_scope=a.mlx_quant_scope)
         with LiveAudio(a.soundfont,audio_programs,a.rate,a.block,quality=a.quality,patches=patches,sfizz_lib=a.sfizz_lib,max_sfz=a.max_sfz,recorder=recorder,preload_sf2=a.preload_sf2,role_seating=a.role_seating,touch_programs=a.programs if a.performer_touch else ()) as audio:
             audio.metronome(a.metronome)
-            log.append({"event":"configuration","schema":2,"preset":a.preset,"continuous_intent":a.continuous_intent,"free_generated_timing":a.free_generated_timing,"keyboard":a.keyboard,"bars":a.bars,"bpm":a.bpm,"ensemble":a.ensemble,"programs":list(a.programs),"trial_windows":a.trial_windows,"guided_trial":a.guided_trial,"performance_ui":a.performance_ui,"metronome":a.metronome,"ui_language":a.ui_language,"manual_transport":a.manual_transport,"responsive_requests":a.responsive_requests,"responsive_floor":a.responsive_floor,"responsive_warmup":a.responsive_warmup,"responsive_min_seconds":a.responsive_min_seconds,"performer_touch":a.performer_touch,"register_voicing":a.register_voicing,"independent_expression":a.independent_expression,"preload_sf2":a.preload_sf2,"role_seating":a.role_seating,"expressive_render":a.expressive_render,"thematic_live":a.thematic_live,"audio_block":a.block,"audio_rate":a.rate,"device":a.device,"precision":a.precision,"mlx_cache":a.mlx_cache,"mlx_fused":a.mlx_fused,"mlx_quant_scope":a.mlx_quant_scope,"context_mode":a.context_mode,"role_balance":a.role_balance,"role_mix":a.role_mix,"phrase_shape":a.phrase_shape,"speculative":a.speculative_duration,"bits":a.bits,"camera":a.camera,"camera_name":camera_device.name if camera_device else None,"camera_backend":camera_device.backend if camera_device else None,"motion":a.motion,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"tempo_mode":a.tempo_mode,"drums":a.drums,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
+            log.append({"event":"configuration","schema":2,"preset":a.preset,"continuous_intent":a.continuous_intent,"free_generated_timing":a.free_generated_timing,"keyboard":a.keyboard,"bars":a.bars,"bpm":a.bpm,"ensemble":a.ensemble,"programs":list(a.programs),"trial_windows":a.trial_windows,"guided_trial":a.guided_trial,"performance_ui":a.performance_ui,"metronome":a.metronome,"ui_language":a.ui_language,"manual_transport":a.manual_transport,"responsive_requests":a.responsive_requests,"responsive_floor":a.responsive_floor,"responsive_warmup":a.responsive_warmup,"responsive_min_seconds":a.responsive_min_seconds,"performer_touch":a.performer_touch,"register_voicing":a.register_voicing,"independent_expression":a.independent_expression,"preload_sf2":a.preload_sf2,"role_seating":a.role_seating,"expressive_render":a.expressive_render,"thematic_live":a.thematic_live,"audio_block":a.block,"audio_rate":a.rate,"device":a.device,"precision":a.precision,"mlx_cache":a.mlx_cache,"mlx_fused":a.mlx_fused,"mlx_quant_scope":a.mlx_quant_scope,"context_mode":a.context_mode,"role_balance":a.role_balance,"role_mix":a.role_mix,"phrase_shape":a.phrase_shape,"speculative":a.speculative_duration,"bits":a.bits,"camera":a.camera,"camera_name":camera_device.name if camera_device else None,"camera_backend":camera_device.backend if camera_device else None,"motion":a.motion,"no_hands":a.no_hands,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"tempo_mode":a.tempo_mode,"drums":a.drums,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
             session=Session(controller,planner,director,expression,ending,audio,patches,log.append)
             while True:
                 hits=[]
@@ -620,8 +620,8 @@ def main():
                         for item in played:
                             n=item.note
                             audio.schedule(phrase.origin+n.start,n,item.style)
-                        for beat in range(planner.bars*4):
-                            audio.schedule_beat(phrase.origin+phrase.seconds*beat/(planner.bars*4),accent=beat%4==0)
+                        for beat,beat_time in enumerate(phrase.beats[:-1]):
+                            audio.schedule_beat(beat_time,accent=beat%4==0)
                         # Future context uses the actual scheduled notes after range fitting.
                         planner.current=replace(phrase,notes=tuple(x.note for x in played))
                         trial_count+=1
