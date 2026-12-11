@@ -33,6 +33,7 @@ from coherent import Composer
 from live_preset import parse_live_args,intent_snapshot,intent_delta,musical_metrics,trial_task,trial_instruction
 from live_music import expressive_render,register_voicing,fit_live_theme
 from performer_touch import from_motion,Touch
+from performer_calibration import PerformanceCalibration,RangeProfile
 
 # Preserve and reuse ONLY the motion probe and fallback from movato, not melo.
 PHASE1=Path(__file__).resolve().parent.parent/"phase1"
@@ -243,6 +244,9 @@ def main():
     conductor=ConductorClock()
     fermata=FermataGesture()
     calibration=Calibration()
+    range_calibration=PerformanceCalibration()
+    range_profile=RangeProfile()
+    range_status=None
     director=Director(a.programs)
     ending=EndingGesture()
     motion_ms=(0.,0.)
@@ -408,7 +412,19 @@ def main():
                             follower.reset()
                     if not (a.guided_trial or a.manual_transport) and not tracked and controller.state in ("PERFORMING","ENDING"):
                         gesture=ending.update(now,False,0.,0.,0.)
-                    if calibration.active:
+                    if range_calibration.active:
+                        sample_features=motion_reader.update(now,expression_sample)
+                        result=range_calibration.update(now,sample_features,bool(expression_sample and expression_sample.left is not None and expression_sample.right is not None))
+                        hits=[];gesture=();ready=False;gate=False
+                        right,left=Strike(),Strike()
+                        count_stroke.reset()
+                        session.rearm_block=True
+                        if result is not None:
+                            range_profile=result if result.axes else range_profile
+                            range_status='success' if result.axes else 'insufficient'
+                            log.append({'event':'performer_calibration','success':bool(result.axes),'axes':list(result.axes),'time':now})
+                            motion_reader.reset();follower.reset()
+                    elif calibration.active:
                         result=calibration.update(now,motion_sample)
                         hits=[];gesture=();ready=False
                         right,left=Strike(),Strike()
@@ -431,6 +447,7 @@ def main():
                             # Keep observing smooth trajectories through regular conducting.
                             # Direct strokes briefly freeze intent, not the feature history.
                             features=motion_reader.update(now,expression_sample,excluded=bool(gesture) or auto_melody)
+                            if a.performer_touch:features=range_profile.apply(features)
                             blocked=expression_blocked(now,direct_hold_until,gesture,auto_melody)
                             controller.intent=follower.update(now,controller.intent,None if blocked else features)
                     image=cv2.flip(image,1)
@@ -682,7 +699,8 @@ def main():
                     display=performance_panel(cv2,image,controller,planner,now,session.held,tracked=tracking_ok,
                         usable=features is not None and not blocked,arms=None if a.keyboard else sum(p is not None for p in (expression_sample.left,expression_sample.right)) if expression_sample else 0,
                         model_status=model_status,model_ready=model is not None or a.fallback_only,trial=trial,
-                        debug=a.debug_ui,details=lines,guided=a.guided_trial,manual=a.manual_transport,japanese_font=japanese_font,performer_state=touch_state,performer_mode=a.performer_touch)
+                        debug=a.debug_ui,details=lines,guided=a.guided_trial,manual=a.manual_transport,japanese_font=japanese_font,performer_state=touch_state,performer_mode=a.performer_touch,
+                         calibration_prompt=range_calibration.prompt(now,japanese_font is not None),calibration_status=range_status,calibrated_axes=range_profile.axes)
                 else:
                     display=panel(cv2,image,controller,planner,now,session.held,a.drums,last_drum,
                         status,a.debug_ui,lines,input_role,session.rearm_block,count_stroke,guided=a.guided_trial)
@@ -703,7 +721,13 @@ def main():
                     a.drums={"auto":"manual","manual":"off","off":"auto"}[a.drums]
                     log.append({"drums":a.drums,"time":now})
                 if key==ord("k") and not a.keyboard and controller.state=="STANDBY":
-                    calibration.begin(time.monotonic())
+                    if a.performer_touch:
+                        if range_calibration.active:
+                            range_calibration.cancel();range_status=None
+                        else:
+                            range_calibration.begin(time.monotonic());range_status=None
+                        motion_reader.reset();follower.reset()
+                    else:calibration.begin(time.monotonic())
                     controller.reset()
                     session.rearm_block=True
                 if not a.guided_trial and key==ord("v"):
@@ -737,15 +761,15 @@ def main():
                     controller.set_mode("auto" if controller.mode=="melody" else "melody")
                 if a.keyboard and key in (ord("["),ord("]")):
                     melody_position=clamp(melody_position+(1 if key==ord("]") else -1)/max(1,melody_range[1]-melody_range[0]))
-                if not (a.guided_trial or a.manual_transport) and key==ord('a') and controller.state=='STANDBY' and not calibration.active:
+                if not (a.guided_trial or a.manual_transport) and key==ord('a') and controller.state=='STANDBY' and not calibration.active and not range_calibration.active:
                     session.rearm_block=False
                     controller.arm(time.monotonic())
-                if key in (10,13) and not calibration.active:
+                if key in (10,13) and not calibration.active and not range_calibration.active:
                     now=time.monotonic()
                     if (not (a.preset or a.guided_trial) or model is not None) and controller.start_preset(now):
                         session.rearm_block=False
                         log.append({'start':'preset','bpm':controller.intent.bpm,'time':now})
-                if not (a.guided_trial or a.manual_transport) and key==32 and not calibration.active and (a.keyboard or controller.state in ('STANDBY','ARMED','COUNT_IN')):
+                if not (a.guided_trial or a.manual_transport) and key==32 and not calibration.active and not range_calibration.active and (a.keyboard or controller.state in ('STANDBY','ARMED','COUNT_IN')):
                     now=time.monotonic()
                     if controller.state=='STANDBY':
                         session.rearm_block=False
