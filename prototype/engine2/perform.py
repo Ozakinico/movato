@@ -8,10 +8,12 @@ import subprocess
 import sys
 from uuid import uuid4
 
-def build_command(*,soundfont,base,guided=False,record=False,bpm=108,seed=None,language='ja',block=1024):
+def build_command(*,soundfont,base,guided=False,record=False,bpm=108,seed=None,language='ja',block=1024,metronome=False,no_hands=False):
     command=[sys.executable,'live.py','--preset','embodied-m2','--performance-ui','--ui-language',language,
              '--manual-transport','--protect-output','--bpm',str(bpm),'--block',str(block),
              '--soundfont',str(soundfont),'--log',str(base.with_name(base.name+'-perf.json'))]
+    if metronome:command+=['--metronome']
+    if no_hands:command+=['--no-hands']
     if guided:command+=['--guided-trial','--trial-windows','48']
     if seed is not None:command+=['--seed',str(seed)]
     if guided or record:command+=['--record',str(base)]
@@ -19,6 +21,8 @@ def build_command(*,soundfont,base,guided=False,record=False,bpm=108,seed=None,l
 
 def main():
     p=argparse.ArgumentParser(description='movato — 身体で演奏するAI楽器')
+    p.add_argument('--metronome',action='store_true',help='メトロノームをオンで開始（Lで切替）')
+    p.add_argument('--no-hands',action='store_true',help='手指推定を省き、肩・手首で演奏する低負荷モード')
     p.add_argument('--guided',action='store_true',help='約2分の日本語ガイド付き診断')
     p.add_argument('--record',action='store_true',help='自由演奏のMIDIとJSONも保存')
     p.add_argument('--soundfont',type=Path,default=Path.home()/'movato-sounds'/'generaluser.sf2')
@@ -38,7 +42,7 @@ def main():
     root=Path(__file__).resolve().parent
     print('演奏ログの保存先:',base,flush=True)
     args=build_command(soundfont=sf,base=base,guided=a.guided,record=a.record,bpm=a.bpm,
-                       seed=a.seed,language=a.language,block=a.block)
+                       seed=a.seed,language=a.language,block=a.block,metronome=a.metronome,no_hands=a.no_hands)
     result=subprocess.run(args,cwd=root)
     perf=base.with_name(base.name+'-perf.json')
     if a.guided and result.returncode==0 and perf.is_file():
