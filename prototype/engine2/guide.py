@@ -100,13 +100,14 @@ def panel(cv,image,controller,planner,now,held,drums,last_hit,status,debug=False
         text(status[:110],15,111,.45,muted)
     text('Guided trial: gesture start / stop / tap tempo disabled' if guided else 'T tempo mode (standby)   Y drums (standby)   C role   K calibrate',15,140,.42,muted)
     text('Enter start   Q quit   Z details' if guided else 'Enter start   Space count   R reset   Q quit' if state in ('STANDBY','ARMED','COUNT_IN') else 'V hold   E ending   X release   R reset   Q quit   Z details',15,161,.42,muted)
+    label(('L: クリック ON' if metronome else 'L: クリック OFF') if ja else ('L: click ON' if metronome else 'L: click OFF'),w-156,197,.39,mint if metronome else muted)
     if debug:
         for i,line in enumerate(details):text(line,15,183+i*19,.40,muted)
     return np.vstack((image,ui))
 
 
 def performance_panel(cv,image,controller,planner,now,held,*,tracked,usable,arms,model_status,model_ready,
-                      trial=None,debug=False,details=(),guided=False,manual=False,japanese_font=None,performer_state=None,performer_mode=False,calibration_prompt=None,calibration_status=None,calibrated_axes=(),output_feedback=None):
+                      trial=None,debug=False,details=(),guided=False,manual=False,japanese_font=None,performer_state=None,performer_mode=False,calibration_prompt=None,calibration_status=None,calibrated_axes=(),output_feedback=None,metronome=False):
     """Performer-facing HUD. Show measured control state, not invented feedback.
     Debug overlay remains available independently. No camera-image persistence."""
     import numpy as np
