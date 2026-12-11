@@ -700,7 +700,7 @@ def main():
                         usable=features is not None and not blocked,arms=None if a.keyboard else sum(p is not None for p in (expression_sample.left,expression_sample.right)) if expression_sample else 0,
                         model_status=model_status,model_ready=model is not None or a.fallback_only,trial=trial,
                         debug=a.debug_ui,details=lines,guided=a.guided_trial,manual=a.manual_transport,japanese_font=japanese_font,performer_state=touch_state,performer_mode=a.performer_touch,
-                         calibration_prompt=range_calibration.prompt(now,japanese_font is not None),calibration_status=range_status,calibrated_axes=range_profile.axes)
+                         calibration_prompt=range_calibration.prompt(now,japanese_font is not None),calibration_status=range_status,calibrated_axes=range_profile.axes,output_feedback=audio.scheduler.touch_feedback)
                 else:
                     display=panel(cv2,image,controller,planner,now,session.held,a.drums,last_drum,
                         status,a.debug_ui,lines,input_role,session.rearm_block,count_stroke,guided=a.guided_trial)
