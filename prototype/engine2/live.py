@@ -250,7 +250,7 @@ def main():
     controller=Controller(a.bpm,a.tempo_assist,a.tempo_mode=='follow',allow_left_cue=a.left_cue)
     planner=Planner(a.bars,continuous_intent=a.continuous_intent,performer_touch=a.performer_touch)
     conductor=ConductorClock()
-    pulse=PerformerPulse()
+    pulse=PerformerPulse(follow=a.pulse_follow)
     fermata=FermataGesture()
     calibration=Calibration()
     range_calibration=PerformanceCalibration()

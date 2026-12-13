@@ -146,3 +146,26 @@ class PerformerPulseTests(unittest.TestCase):
         self.assertEqual(cmd[cmd.index('--camera-height')+1],'480')
         self.assertEqual(cmd[cmd.index('--preview-width')+1],'1280')
         self.assertIn('--no-free-generated-timing',cmd)
+
+
+    def test_follow_mode_acquires_tempo_faster_and_keeps_short_lived_target(self):
+        p=PerformerPulse(follow=True)
+        for t in (0.,.46,.93):self.assertTrue(p.tap(t,108))
+        self.assertAlmostEqual(p.target_bpm(.94),60/.465)
+        self.assertEqual(p.next_bpm(.94,108),121)
+        p.tap(1.56,121)  # inconsistent with preceding interval
+        self.assertIsNone(p.prediction(1.57))
+        self.assertAlmostEqual(p.target_bpm(1.57),60/.465)
+        self.assertIsNone(p.target_bpm(2.5))
+        self.assertEqual(p.next_bpm(2.5,121),121)
+        p.reset()
+        self.assertIsNone(p.target_bpm(3.))
+
+    def test_follow_mode_acquires_slower_beats_and_rejects_double_or_missed_taps(self):
+        p=PerformerPulse(follow=True)
+        for t in (0.,.66,1.33):self.assertTrue(p.tap(t,108))
+        self.assertAlmostEqual(p.target_bpm(1.34),60/.665)
+        self.assertEqual(p.next_bpm(1.34,108),95)
+        self.assertFalse(p.tap(1.48,95))
+        p.tap(2.66,95)
+        self.assertIsNone(p.target_bpm(2.67))

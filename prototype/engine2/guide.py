@@ -215,10 +215,16 @@ def performance_panel(cv,image,controller,planner,now,held,*,tracked,usable,arms
         label('K optional calibration / Q quit' if performer_mode and state=='STANDBY' else 'Fixed trial: transport gestures disabled' if guided else 'Keyboard transport' if manual else 'Gesture and keyboard transport',18,197,.39,muted)
     if pulse_status is not None:
         bpm=pulse_status.get('estimated_bpm')
-        if ja:
+        if pulse_follow:
+            target=pulse_status.get('target_bpm')
+            detected=f'{target:.0f}' if target is not None else ('測定中' if ja else 'measuring')
+            msg=(f'右手を上下に振る / 演奏 {audible_bpm} → 目標 {detected} BPM' if ja else
+                 f'Tap down with right hand / Playing {audible_bpm} → Target {detected} BPM')
+            label(msg,18,219,.44,mint if target is not None else muted)
+        elif ja:
             msg=('指揮追従' if pulse_follow else '打点同期')+' / '+(f'検出 {bpm:.0f} BPM' if bpm is not None else '右手で一定の拍を刻む')
         else:msg=('Tempo follow' if pulse_follow else 'Stroke sync')+' / '+(f'{bpm:.0f} BPM detected' if bpm is not None else 'Keep a steady right-hand beat')
-        label(msg,18,219,.44,mint if bpm is not None else muted)
+        if not pulse_follow:label(msg,18,219,.44,mint if bpm is not None else muted)
     if debug:
         for i,line in enumerate(details):label(line,18,218+extra+i*19,.40,muted)
     return np.vstack((image,ui))
