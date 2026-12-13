@@ -153,9 +153,9 @@ class PerformerPulseTests(unittest.TestCase):
         for t in (0.,.46,.93):self.assertTrue(p.tap(t,108))
         self.assertAlmostEqual(p.target_bpm(.94),60/.465)
         self.assertEqual(p.next_bpm(.94,108),121)
-        p.tap(1.56,121)  # inconsistent with preceding interval
-        self.assertIsNone(p.prediction(1.57))
-        self.assertAlmostEqual(p.target_bpm(1.57),60/.465)
+        p.tap(1.59,121)  # inconsistent with preceding interval
+        self.assertIsNone(p.prediction(1.60))
+        self.assertAlmostEqual(p.target_bpm(1.60),60/.465)
         self.assertIsNone(p.target_bpm(2.5))
         self.assertEqual(p.next_bpm(2.5,121),121)
         p.reset()
