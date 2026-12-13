@@ -107,15 +107,17 @@ def panel(cv,image,controller,planner,now,held,drums,last_hit,status,debug=False
 
 
 def performance_panel(cv,image,controller,planner,now,held,*,tracked,usable,arms,model_status,model_ready,
-                      trial=None,debug=False,details=(),guided=False,manual=False,japanese_font=None,performer_state=None,performer_mode=False,calibration_prompt=None,calibration_status=None,calibrated_axes=(),output_feedback=None,metronome=False,pulse_status=None,pulse_follow=False):
+                      trial=None,debug=False,details=(),guided=False,manual=False,japanese_font=None,performer_state=None,performer_mode=False,calibration_prompt=None,calibration_status=None,calibrated_axes=(),output_feedback=None,metronome=False,pulse_status=None,pulse_follow=False,preview_width=None):
     """Performer-facing HUD. Show measured control state, not invented feedback.
     Debug overlay remains available independently. No camera-image persistence."""
     import numpy as np
     h,w=image.shape[:2]
-    factor=min(1.,960/w,540/h)
-    if factor<1:image=cv.resize(image,(round(w*factor),round(h*factor)),interpolation=cv.INTER_AREA)
+    # Capture/inference resolution and performer preview are independent.
+    factor=min(1.,960/w,540/h) if preview_width is None else min(preview_width/w,.75*preview_width/h)
+    if abs(factor-1.)>1e-6:
+        image=cv.resize(image,(max(1,round(w*factor)),max(1,round(h*factor))),interpolation=cv.INTER_LINEAR if factor>1 else cv.INTER_AREA)
     # A minimum layout width keeps labels legible even on a portrait input.
-    w=max(640,image.shape[1])
+    w=max(640,preview_width or 0,image.shape[1])
     if image.shape[1]<w:
         pad=np.full((image.shape[0],w,3),(20,22,25),dtype=np.uint8)
         x=(w-image.shape[1])//2;pad[:,x:x+image.shape[1]]=image;image=pad

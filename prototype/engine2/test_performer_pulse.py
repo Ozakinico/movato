@@ -126,3 +126,23 @@ class PerformerPulseTests(unittest.TestCase):
         self.assertAlmostEqual(next_bar.seconds,240/114)
         self.assertAlmostEqual(next_bar.notes[0].duration,.5*108/114)
         self.assertAlmostEqual(current.seconds,240/108)
+
+
+    def test_grid_mode_keeps_onset_but_preserves_predicted_accent(self):
+        r=Recorder();s=Scheduler(1000,[40],r,touch_programs=(40,),stroke_sync=True,preserve_grid=True);f=Synth()
+        s.note(1.05,.15,65,40,80)
+        s.performer_control(.96,Touch(),.7,prediction=1.05)
+        s.block(1.,100,f,lambda *_:None)
+        s.block(1.1,200,f,lambda *_:None)
+        r.drain()
+        self.assertEqual(len(r.notes),1)
+        self.assertEqual(s.synced_attacks,0)
+        self.assertEqual(s.predicted_attacks,1)
+
+    def test_preview_resolution_independent_of_capture(self):
+        from perform import build_command
+        args=dict(soundfont=Path('/tmp/a.sf2'),base=Path('/tmp/take'),responsive=True)
+        cmd=build_command(**args,preview_width=1280,beat_grid=True)
+        self.assertEqual(cmd[cmd.index('--camera-height')+1],'480')
+        self.assertEqual(cmd[cmd.index('--preview-width')+1],'1280')
+        self.assertIn('--no-free-generated-timing',cmd)

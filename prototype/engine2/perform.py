@@ -8,7 +8,7 @@ import subprocess
 import sys
 from uuid import uuid4
 
-def build_command(*,soundfont,base,guided=False,record=False,bpm=108,seed=None,language='ja',block=1024,metronome=False,no_hands=False,beat_grid=False,responsive=False,conduct=False,camera_height=None):
+def build_command(*,soundfont,base,guided=False,record=False,bpm=108,seed=None,language='ja',block=1024,metronome=False,no_hands=False,beat_grid=False,responsive=False,conduct=False,camera_height=None,preview_width=960):
     command=[sys.executable,'live.py','--preset','embodied-m2','--performance-ui','--ui-language',language,
              '--manual-transport','--protect-output','--bpm',str(bpm),'--block',str(block),
              '--soundfont',str(soundfont),'--log',str(base.with_name(base.name+'-perf.json'))]
@@ -18,6 +18,7 @@ def build_command(*,soundfont,base,guided=False,record=False,bpm=108,seed=None,l
     if conduct:command+=['--pulse-follow']
     height=camera_height if camera_height is not None else (480 if responsive or conduct else None)
     if height is not None:command+=['--camera-height',str(height)]
+    if preview_width is not None:command+=['--preview-width',str(preview_width)]
     if beat_grid:command+=['--no-free-generated-timing']
     if guided:command+=['--guided-trial','--trial-windows','48']
     if seed is not None:command+=['--seed',str(seed)]
@@ -28,7 +29,7 @@ def main():
     p=argparse.ArgumentParser(description='movato — 身体で演奏するAI楽器')
     p.add_argument('--metronome',action='store_true',help='メトロノームをオンで開始（Lで切替）')
     p.add_argument('--no-hands',action='store_true',help='手指推定を省き、肩・手首で演奏する低負荷モード')
-    p.add_argument('--beat-grid',action='store_true',help='AI音符の発音を16分音符グリッドへ揃える（任意）')
+    p.add_argument('--beat-grid',action='store_true',help='AI音符の発音を16分音符グリッドへ揃え、打点による前倒しを抑止する')
     p.add_argument('--responsive',action='store_true',help='軽量姿勢推定と打点同期（実験版）')
     p.add_argument('--conduct',action='store_true',help='右手の拍に合わせて小節ごとにテンポ追従（自由演奏のみ）')
     p.add_argument('--guided',action='store_true',help='約2分の日本語ガイド付き診断')
@@ -38,6 +39,7 @@ def main():
     p.add_argument('--bpm',type=int,default=108)
     p.add_argument('--seed',type=int)
     p.add_argument('--language',choices=('ja','en'),default='ja')
+    p.add_argument('--preview-width',type=int,choices=(640,960,1280),default=960,help='カメラ表示の横幅（認識解像度とは独立）')
     p.add_argument('--camera-height',type=int,choices=(480,720,1080),help='カメラ解像度（応答優先モードは480p）')
     p.add_argument('--block',type=int,choices=(256,512,1024),default=1024)
     a=p.parse_args()
@@ -52,7 +54,7 @@ def main():
     root=Path(__file__).resolve().parent
     print('演奏ログの保存先:',base,flush=True)
     args=build_command(soundfont=sf,base=base,guided=a.guided,record=a.record,bpm=a.bpm,
-                       seed=a.seed,language=a.language,block=a.block,metronome=a.metronome,no_hands=a.no_hands,beat_grid=a.beat_grid,responsive=a.responsive,conduct=a.conduct,camera_height=a.camera_height)
+                       seed=a.seed,language=a.language,block=a.block,metronome=a.metronome,no_hands=a.no_hands,beat_grid=a.beat_grid,responsive=a.responsive,conduct=a.conduct,camera_height=a.camera_height,preview_width=a.preview_width)
     result=subprocess.run(args,cwd=root)
     perf=base.with_name(base.name+'-perf.json')
     if a.guided and result.returncode==0 and perf.is_file():

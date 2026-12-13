@@ -100,3 +100,27 @@ class StudyTests(unittest.TestCase):
         self.assertIn('両肩と手を画面内に戻す',labels)
         self.assertIn('強弱',labels)
         self.assertEqual(out.shape,(688,640,3))
+
+
+    def test_large_preview_preserves_aspect_without_changing_input(self):
+        class CV:
+            FONT_HERSHEY_SIMPLEX=0;LINE_AA=0;INTER_AREA=0;INTER_LINEAR=1
+            @staticmethod
+            def getTextSize(s,font,scale,thick):return ((round(len(s)*10*scale),12),0)
+            @staticmethod
+            def putText(*args):pass
+            @staticmethod
+            def circle(*args):pass
+            @staticmethod
+            def rectangle(*args):pass
+            @staticmethod
+            def resize(image,size,interpolation):
+                assert interpolation==CV.INTER_LINEAR
+                return np.zeros((size[1],size[0],3),dtype=image.dtype)
+        image=np.zeros((480,640,3),dtype=np.uint8)
+        ctl=SimpleNamespace(state='STANDBY',intent=Intent())
+        planner=SimpleNamespace(active_at=lambda _:None,model_phrases=0)
+        out=performance_panel(CV,image,ctl,planner,0.,False,tracked=True,usable=True,arms=2,
+            model_status='ready',model_ready=True,preview_width=960)
+        self.assertEqual(image.shape,(480,640,3))
+        self.assertEqual(out.shape,(720+208,960,3))
