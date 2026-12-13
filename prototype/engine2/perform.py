@@ -14,7 +14,7 @@ def build_command(*,soundfont,base,guided=False,record=False,bpm=108,seed=None,l
              '--soundfont',str(soundfont),'--log',str(base.with_name(base.name+'-perf.json'))]
     if metronome:command+=['--metronome']
     if no_hands or responsive or conduct:command+=['--no-hands']
-    if responsive or conduct:command+=['--motion','lite','--stroke-sync']
+    if responsive or conduct:command+=['--motion','lite','--stroke-sync','--role-continuity']
     if conduct:command+=['--pulse-follow']
     if beat_grid:command+=['--no-free-generated-timing']
     if guided:command+=['--guided-trial','--trial-windows','48']

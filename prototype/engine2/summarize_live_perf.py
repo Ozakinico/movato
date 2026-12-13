@@ -167,6 +167,7 @@ def summarize(rows):
         performer_pulse=last.get('performer_pulse') if last else None,
         pulse_observations=sum(x.get('event')=='pulse_observation' for x in rows),
         pulse_tempo_changes=sum(x.get('event')=='pulse_tempo' for x in rows),
+        role_redistributed_notes=sum(x.get('render_edits',{}).get('role_redistributed',0) for x in ai_rows),
         performer_strokes=sum('performer_stroke' in x for x in rows),
         lead_octave_shifts=dict(Counter(str(x.get('render_edits',{}).get('lead_octave_shift',0)) for x in ai_rows)) if config.get('register_voicing') else None,
         expression_commands=len(commands),cc11_range=[min(x['cc11'] for x in commands),max(x['cc11'] for x in commands)] if commands else None,

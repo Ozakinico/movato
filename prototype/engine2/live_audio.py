@@ -91,7 +91,10 @@ class Scheduler:
         candidates=[e for e in self.events if e[1]==1 and e[3]==ch and e[2] not in self.user_ids and (ch,e[4]) not in self.active and .008<=e[0]-start<=.070]
         if not candidates:return
         at=min(e[0] for e in candidates)
-        ids={e[2] for e in candidates if abs(e[0]-at)<=.004}
+        group=[e for e in candidates if abs(e[0]-at)<=.004]
+        # Do not overtake a prior attack or create a same-pitch overlap.
+        ids={e[2] for e in group}
+        if any(e[1]==1 and e[3]==ch and e[2] not in ids and start<=e[0]<=at+.004 for e in self.events):return
         self.events=[(start,*e[1:]) if e[1]==1 and e[2] in ids else e for e in self.events]
         heapq.heapify(self.events)
         self.last_sync=start
@@ -277,7 +280,7 @@ class Scheduler:
                         duration=max(0.,off[0]-actual)
                         if duration>0:
                             vel,length=self.touch.attack(self.program_for_channel[ch],vel,duration,actual)
-                            if self.predicted_stroke is not None and self.program_for_channel[ch]==self.touch.programs[0] and abs(actual-self.predicted_stroke)<=.055:
+                            if self.predicted_stroke is not None and self.touch.programs and self.touch.target is not None and self.touch.observed is not None and actual-self.touch.observed<=.35 and self.program_for_channel[ch]==self.touch.programs[0] and abs(actual-self.predicted_stroke)<=.055:
                                 vel=min(127,round(vel*1.12));self.predicted_attacks+=1
                             if length<duration-1e-6:
                                 self.events[off_index]=(actual+length,*off[1:])

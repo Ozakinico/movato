@@ -31,7 +31,7 @@ from guide import draw_targets,panel,performance_panel
 from startup import CountStroke,ready_pose,count_point
 from coherent import Composer
 from live_preset import parse_live_args,intent_snapshot,intent_delta,musical_metrics,trial_task,trial_instruction
-from live_music import expressive_render,register_voicing,fit_live_theme
+from live_music import expressive_render,register_voicing,fit_live_theme,distribute_polyphonic_role
 from performer_touch import from_motion,Touch
 from performer_pulse import PerformerPulse
 from performer_calibration import PerformanceCalibration,RangeProfile
@@ -124,6 +124,7 @@ def main():
     p.add_argument('--responsive-min-seconds',type=float,default=1.)
     p.add_argument('--responsive-floor',type=float,default=.65)
     p.add_argument('--responsive-requests',action=argparse.BooleanOptionalAction,default=False,help='experimental: delay submission using measured inference margin')
+    p.add_argument('--role-continuity',action=argparse.BooleanOptionalAction,default=False,help='redistribute existing polyphonic notes when the lead is missing')
     p.add_argument('--stroke-sync',action=argparse.BooleanOptionalAction,default=False,help='bounded lead onset response and predicted accents')
     p.add_argument('--pulse-follow',action='store_true',help='follow regular right-hand beats at phrase boundaries')
     p.add_argument('--metronome',action=argparse.BooleanOptionalAction,default=False,help='monitor-only beat click (L toggles)')
@@ -307,7 +308,7 @@ def main():
             loading=worker.submit(Anticipatory,a.device,None,a.offline,a.ai_threads,a.precision,a.bits,mlx_cache=a.mlx_cache,mlx_fused=a.mlx_fused,mlx_quant_scope=a.mlx_quant_scope)
         with LiveAudio(a.soundfont,audio_programs,a.rate,a.block,quality=a.quality,patches=patches,sfizz_lib=a.sfizz_lib,max_sfz=a.max_sfz,recorder=recorder,preload_sf2=a.preload_sf2,role_seating=a.role_seating,touch_programs=a.programs if a.performer_touch else (),stroke_sync=a.stroke_sync) as audio:
             audio.metronome(a.metronome)
-            log.append({"event":"configuration","schema":2,"preset":a.preset,"continuous_intent":a.continuous_intent,"free_generated_timing":a.free_generated_timing,"keyboard":a.keyboard,"bars":a.bars,"bpm":a.bpm,"ensemble":a.ensemble,"programs":list(a.programs),"trial_windows":a.trial_windows,"guided_trial":a.guided_trial,"performance_ui":a.performance_ui,"metronome":a.metronome,"stroke_sync":a.stroke_sync,"pulse_follow":a.pulse_follow,"ui_language":a.ui_language,"manual_transport":a.manual_transport,"responsive_requests":a.responsive_requests,"responsive_floor":a.responsive_floor,"responsive_warmup":a.responsive_warmup,"responsive_min_seconds":a.responsive_min_seconds,"performer_touch":a.performer_touch,"register_voicing":a.register_voicing,"independent_expression":a.independent_expression,"preload_sf2":a.preload_sf2,"role_seating":a.role_seating,"expressive_render":a.expressive_render,"thematic_live":a.thematic_live,"audio_block":a.block,"audio_rate":a.rate,"device":a.device,"precision":a.precision,"mlx_cache":a.mlx_cache,"mlx_fused":a.mlx_fused,"mlx_quant_scope":a.mlx_quant_scope,"context_mode":a.context_mode,"role_balance":a.role_balance,"role_mix":a.role_mix,"phrase_shape":a.phrase_shape,"speculative":a.speculative_duration,"bits":a.bits,"camera":a.camera,"camera_name":camera_device.name if camera_device else None,"camera_backend":camera_device.backend if camera_device else None,"motion":a.motion,"no_hands":a.no_hands,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"tempo_mode":a.tempo_mode,"drums":a.drums,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
+            log.append({"event":"configuration","schema":2,"preset":a.preset,"continuous_intent":a.continuous_intent,"free_generated_timing":a.free_generated_timing,"keyboard":a.keyboard,"bars":a.bars,"bpm":a.bpm,"ensemble":a.ensemble,"programs":list(a.programs),"trial_windows":a.trial_windows,"guided_trial":a.guided_trial,"performance_ui":a.performance_ui,"metronome":a.metronome,"stroke_sync":a.stroke_sync,"role_continuity":a.role_continuity,"pulse_follow":a.pulse_follow,"ui_language":a.ui_language,"manual_transport":a.manual_transport,"responsive_requests":a.responsive_requests,"responsive_floor":a.responsive_floor,"responsive_warmup":a.responsive_warmup,"responsive_min_seconds":a.responsive_min_seconds,"performer_touch":a.performer_touch,"register_voicing":a.register_voicing,"independent_expression":a.independent_expression,"preload_sf2":a.preload_sf2,"role_seating":a.role_seating,"expressive_render":a.expressive_render,"thematic_live":a.thematic_live,"audio_block":a.block,"audio_rate":a.rate,"device":a.device,"precision":a.precision,"mlx_cache":a.mlx_cache,"mlx_fused":a.mlx_fused,"mlx_quant_scope":a.mlx_quant_scope,"context_mode":a.context_mode,"role_balance":a.role_balance,"role_mix":a.role_mix,"phrase_shape":a.phrase_shape,"speculative":a.speculative_duration,"bits":a.bits,"camera":a.camera,"camera_name":camera_device.name if camera_device else None,"camera_backend":camera_device.backend if camera_device else None,"motion":a.motion,"no_hands":a.no_hands,"expression_mapping":"basic" if a.basic_expression else "motion","audio_quality":a.quality,"tempo_mode":a.tempo_mode,"drums":a.drums,"sfz_programs":[p for p in (*audio_programs,128) if p in patches]})
             session=Session(controller,planner,director,expression,ending,audio,patches,log.append)
             while True:
                 hits=[]
@@ -484,6 +485,10 @@ def main():
                     elif right_stroke and features is not None:
                         if pulse.tap(observed_at,controller.intent.bpm):
                             log.append({'event':'pulse_observation','time':now,'observation_time':observed_at,**pulse.status(now)})
+                # In responsive mode, submit motion before expensive planning/rendering.
+                if a.stroke_sync and controller.state=='PERFORMING':
+                    touch_state=(Touch(controller.intent.energy,controller.intent.register,controller.intent.density,controller.intent.articulation) if a.keyboard else from_motion(controller.intent,features)) if not blocked and not session.held else None
+                    audio.performer_control(observed_at,touch_state,stroke_strength if touch_state is not None else None,prediction=pulse.prediction(now))
                 if loading is not None and loading.done():
                     try:
                         model=loading.result()
@@ -623,6 +628,9 @@ def main():
                             phrase=replace(phrase,request=None)
                         raw_metrics=musical_metrics(notes,phrase.seconds,a.programs)
                         octave_shift=0
+                        role_edits=0
+                        if a.role_continuity and phrase.source=='model':
+                            notes,role_edits=distribute_polyphonic_role(notes,a.programs,theme=phrase.request.theme if phrase.request else (),patches=patches)
                         if a.register_voicing and phrase.source=='model':
                             notes,octave_shift=register_voicing(notes,a.programs,phrase.intent,theme=phrase.request.theme if phrase.request else (),patches=patches)
                         render_edits={}
@@ -630,6 +638,7 @@ def main():
                             notes,render_edits=expressive_render(notes,a.programs,phrase.intent,phrase.seconds,section=director.state,
                                 harmony=phrase.request.harmony if phrase.request else (),theme=phrase.request.theme if phrase.request else ())
                         if a.register_voicing:render_edits["lead_octave_shift"]=octave_shift
+                        if a.role_continuity:render_edits["role_redistributed"]=role_edits
                         if not a.free_generated_timing:
                             notes=align_generated(notes,phrase)
                         played=plan_playing(notes,phrase.intent,patches,approximate=not a.neural_live)
@@ -683,8 +692,7 @@ def main():
                     if controller.state=="PERFORMING" and a.performer_touch:
                         touch_state=(Touch(controller.intent.energy,controller.intent.register,controller.intent.density,controller.intent.articulation) if a.keyboard else from_motion(controller.intent,features)) if not blocked and not session.held else None
                         # Use the camera observation clock, not a fictitious acoustic timestamp.
-                        audio.performer_control(observed_at,touch_state,stroke_strength if touch_state is not None else None,
-                            prediction=pulse.prediction(now) if a.stroke_sync else None)
+                        if not a.stroke_sync:audio.performer_control(observed_at,touch_state,stroke_strength if touch_state is not None else None)
                         if stroke_strength is not None and touch_state is not None:
                             log.append({'performer_stroke':stroke_strength,'time':now,'observation_time':observed_at,'epoch':planner.epoch,'trial_task':trial_cue[0] if trial_cue else None})
                     elif controller.state=="PERFORMING":

@@ -98,3 +98,42 @@ def fit_live_theme(theme,seconds,bpm):
     ratio=min(1.,seconds*.65/end)
     if ratio<.50 or any(n.duration*ratio<.06 for n in theme):return ()
     return tuple(replace(n,start=n.start*ratio,duration=n.duration*ratio) for n in theme)
+
+
+def distribute_polyphonic_role(notes,programs,*,theme=(),patches=None):
+    """Restore a missing lead in a polyphonic single-instrument AI phrase.
+    Reassign existing upper voices, never invent a pitch or copy a melody.
+    Preserve genuine monophonic solos, protected motifs, timing and note count.
+    """
+    notes=tuple(notes)
+    if len(programs)<3 or len(notes)<6:return notes,0
+    lead=programs[0]
+    generated=[n for n in notes if not n.locked and n.program in programs]
+    if len({n.program for n in generated})!=1 or not generated or generated[0].program==lead:
+        return notes,0
+    if any(n.program==lead for n in notes):return notes,0
+    protected={(n.program,round(n.start,2),n.pitch) for n in theme}
+    lo,hi=RANGES.get(lead,(50,90))
+    patch=(patches or {}).get(lead)
+    forbidden=set()
+    if patch is not None:
+        lo=max(lo,patch.playable[0]);hi=min(hi,patch.playable[1]);forbidden=set(patch.keyswitches.values())
+    indices=sorted(range(len(notes)),key=lambda i:(notes[i].start,notes[i].pitch))
+    groups=[]
+    for i in indices:
+        n=notes[i]
+        if n.locked or n.program not in programs:continue
+        if not groups or n.start-notes[groups[-1][0]].start>.025:groups.append([])
+        groups[-1].append(i)
+    chosen=[]
+    for group in groups:
+        if len(group)<2:continue
+        i=max(group,key=lambda j:notes[j].pitch)
+        n=notes[i]
+        if not lo<=n.pitch<=hi or n.pitch in forbidden or (n.program,round(n.start,2),n.pitch) in protected:continue
+        if any(overlaps(n,notes[j]) for j in chosen):continue
+        chosen.append(i)
+        if len(chosen)>=len(generated)//3:break
+    if len(chosen)<2:return notes,0
+    selected=set(chosen)
+    return tuple(replace(n,program=lead) if i in selected else n for i,n in enumerate(notes)),len(selected)
