@@ -8,12 +8,14 @@ import subprocess
 import sys
 from uuid import uuid4
 
-def build_command(*,soundfont,base,guided=False,record=False,bpm=108,seed=None,language='ja',block=1024,metronome=False,no_hands=False,beat_grid=False):
+def build_command(*,soundfont,base,guided=False,record=False,bpm=108,seed=None,language='ja',block=1024,metronome=False,no_hands=False,beat_grid=False,responsive=False,conduct=False):
     command=[sys.executable,'live.py','--preset','embodied-m2','--performance-ui','--ui-language',language,
              '--manual-transport','--protect-output','--bpm',str(bpm),'--block',str(block),
              '--soundfont',str(soundfont),'--log',str(base.with_name(base.name+'-perf.json'))]
     if metronome:command+=['--metronome']
-    if no_hands:command+=['--no-hands']
+    if no_hands or responsive or conduct:command+=['--no-hands']
+    if responsive or conduct:command+=['--motion','lite','--stroke-sync']
+    if conduct:command+=['--pulse-follow']
     if beat_grid:command+=['--no-free-generated-timing']
     if guided:command+=['--guided-trial','--trial-windows','48']
     if seed is not None:command+=['--seed',str(seed)]
@@ -25,6 +27,8 @@ def main():
     p.add_argument('--metronome',action='store_true',help='メトロノームをオンで開始（Lで切替）')
     p.add_argument('--no-hands',action='store_true',help='手指推定を省き、肩・手首で演奏する低負荷モード')
     p.add_argument('--beat-grid',action='store_true',help='AI音符の発音を16分音符グリッドへ揃える（任意）')
+    p.add_argument('--responsive',action='store_true',help='軽量姿勢推定と打点同期（実験版）')
+    p.add_argument('--conduct',action='store_true',help='右手の拍に合わせて小節ごとにテンポ追従（自由演奏のみ）')
     p.add_argument('--guided',action='store_true',help='約2分の日本語ガイド付き診断')
     p.add_argument('--record',action='store_true',help='自由演奏のMIDIとJSONも保存')
     p.add_argument('--soundfont',type=Path,default=Path.home()/'movato-sounds'/'generaluser.sf2')
@@ -34,6 +38,7 @@ def main():
     p.add_argument('--language',choices=('ja','en'),default='ja')
     p.add_argument('--block',type=int,choices=(256,512,1024),default=1024)
     a=p.parse_args()
+    if a.guided and a.conduct:p.error('--conduct is free performance only')
     if not 43<=a.bpm<=210:p.error('BPM must be 43–210')
     if a.seed is not None and not 0<=a.seed<2**32:p.error('seed must be 0–4294967295')
     sf=a.soundfont.expanduser().resolve()
@@ -44,7 +49,7 @@ def main():
     root=Path(__file__).resolve().parent
     print('演奏ログの保存先:',base,flush=True)
     args=build_command(soundfont=sf,base=base,guided=a.guided,record=a.record,bpm=a.bpm,
-                       seed=a.seed,language=a.language,block=a.block,metronome=a.metronome,no_hands=a.no_hands,beat_grid=a.beat_grid)
+                       seed=a.seed,language=a.language,block=a.block,metronome=a.metronome,no_hands=a.no_hands,beat_grid=a.beat_grid,responsive=a.responsive,conduct=a.conduct)
     result=subprocess.run(args,cwd=root)
     perf=base.with_name(base.name+'-perf.json')
     if a.guided and result.returncode==0 and perf.is_file():

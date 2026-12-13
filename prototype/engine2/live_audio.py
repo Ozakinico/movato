@@ -8,7 +8,7 @@ import time
 
 
 class Scheduler:
-    def __init__(self,rate,programs,recorder=None,*,touch_programs=()):
+    def __init__(self,rate,programs,recorder=None,*,touch_programs=(),stroke_sync=False):
         self.rate=rate
         self.recorder=recorder
         self.programs=tuple(dict.fromkeys(programs))
@@ -34,6 +34,12 @@ class Scheduler:
         self.touch_feedback=None
         self.metronome_enabled=False
         self.click_offsets=[]
+        self.stroke_sync=stroke_sync
+        self.synced_attacks=0
+        self.sync_advance_ms=[]
+        self.predicted_stroke=None
+        self.predicted_attacks=0
+        self.last_sync=-1e9
 
     def trace(self,t,kind,ch,pitch,velocity=0,direct=False):
         if self.recorder is not None:
@@ -68,9 +74,34 @@ class Scheduler:
         if program in self.channels and program!=128:
             self.commands.put(("cc",self.epoch,self.channels[program],number,value))
 
-    def performer_control(self,observed,state,strength=None):
+    def performer_control(self,observed,state,strength=None,prediction=None):
         if self.touch is not None:
-            self.commands.put(('touch',self.epoch,observed,state,strength))
+            self.commands.put(('touch',self.epoch,observed,state,strength,prediction))
+
+    def _reset_pulse(self):
+        self.predicted_stroke=None
+        self.last_sync=-1e9
+
+    def _sync_attack(self,start,observed):
+        # Only advance the nearest not-yet-dispatched generated lead onset.
+        # Never retrigger a sounding pitch or pull a distant note forward.
+        if not self.stroke_sync or not self.touch.programs or self.hold_anchor is not None:return
+        if not 0<=start-observed<=.16 or start-self.last_sync<.18:return
+        ch=self.channels[self.touch.programs[0]]
+        candidates=[e for e in self.events if e[1]==1 and e[3]==ch and e[2] not in self.user_ids and (ch,e[4]) not in self.active and .008<=e[0]-start<=.070]
+        if not candidates:return
+        at=min(e[0] for e in candidates)
+        ids={e[2] for e in candidates if abs(e[0]-at)<=.004}
+        self.events=[(start,*e[1:]) if e[1]==1 and e[2] in ids else e for e in self.events]
+        heapq.heapify(self.events)
+        self.last_sync=start
+        self.synced_attacks+=len(ids)
+        self.sync_advance_ms.extend([1000*(at-start)]*len(ids))
+        self.sync_advance_ms=self.sync_advance_ms[-2048:]
+
+    def pulse_diagnostics(self):
+        return dict(synced_attacks=self.synced_attacks,predicted_accent_attacks=self.predicted_attacks,
+                    max_attack_advance_ms=max(self.sync_advance_ms,default=0.))
 
     def metronome(self,enabled):
         self.commands.put(('metronome',bool(enabled)))
@@ -91,6 +122,8 @@ class Scheduler:
                 self.events.clear()
                 self.held.clear()
                 self.hold_anchor=None
+                self._reset_pulse()
+                self.synced_attacks=0;self.predicted_attacks=0;self.sync_advance_ms=[]
                 self.active.clear()
                 self.direct_ids.clear()
                 self.user_ids.clear()
@@ -108,6 +141,7 @@ class Scheduler:
                 _,epoch,anchor=cmd
                 if epoch==self.epoch and self.hold_anchor is None:
                     self.hold_anchor=max(start,anchor)
+                    self._reset_pulse()
                     self.held=[e for e in self.events if e[0]>self.hold_anchor and e[2] not in self.direct_ids]
                     self.events=[e for e in self.events if not (e[0]>self.hold_anchor and e[2] not in self.direct_ids)]
                     heapq.heapify(self.events)
@@ -132,6 +166,7 @@ class Scheduler:
                 _,epoch,at=cmd
                 if epoch==self.epoch:
                     at=max(start,at)
+                    self._reset_pulse()
                     self.held.clear()
                     self.hold_anchor=None
                     self.events=[e for e in self.events if e[0]<at]
@@ -140,6 +175,7 @@ class Scheduler:
                     self.user_ids.intersection_update(e[2] for e in self.events)
                     heapq.heappush(self.events,(at,-1,next(self.ids),-1,-1,0,None))
             elif cmd[0]=="release":
+                self._reset_pulse()
                 self.events.clear()
                 self.held.clear()
                 self.hold_anchor=None
@@ -159,10 +195,13 @@ class Scheduler:
                     if self.hold_anchor is not None and at>self.hold_anchor:self.held.append(e)
                     else:heapq.heappush(self.events,e)
             elif cmd[0]=='touch':
-                _,epoch,observed,state,strength=cmd
+                _,epoch,observed,state,strength,prediction=cmd
                 if epoch==self.epoch and self.touch is not None:
                     self.touch.update(observed,state)
-                    if strength is not None:self.touch.stroke(observed,strength)
+                    self.predicted_stroke=prediction if self.stroke_sync and state is not None and prediction is not None and prediction>=start-.055 else None
+                    if strength is not None:
+                        self.touch.stroke(observed,strength)
+                        if state is not None:self._sync_attack(start,observed)
             elif cmd[0]=="cc":
                 _,epoch,ch,number,value=cmd
                 if epoch==self.epoch:
@@ -238,6 +277,8 @@ class Scheduler:
                         duration=max(0.,off[0]-actual)
                         if duration>0:
                             vel,length=self.touch.attack(self.program_for_channel[ch],vel,duration,actual)
+                            if self.predicted_stroke is not None and self.program_for_channel[ch]==self.touch.programs[0] and abs(actual-self.predicted_stroke)<=.055:
+                                vel=min(127,round(vel*1.12));self.predicted_attacks+=1
                             if length<duration-1e-6:
                                 self.events[off_index]=(actual+length,*off[1:])
                                 heapq.heapify(self.events)
@@ -294,12 +335,12 @@ class ClickMixer:
 
 
 class LiveAudio:
-    def __init__(self,soundfont,programs,rate=48000,block=256,*,quality="light",patches=None,sfizz_lib=None,max_sfz=3,recorder=None,preload_sf2=False,role_seating=False,touch_programs=()):
+    def __init__(self,soundfont,programs,rate=48000,block=256,*,quality="light",patches=None,sfizz_lib=None,max_sfz=3,recorder=None,preload_sf2=False,role_seating=False,touch_programs=(),stroke_sync=False):
         import sounddevice as sd
         from audio_bank import Bank
         self.rate=rate
         self.block_size=block
-        self.scheduler=Scheduler(rate,programs,recorder,touch_programs=touch_programs)
+        self.scheduler=Scheduler(rate,programs,recorder,touch_programs=touch_programs,stroke_sync=stroke_sync)
         self.click_mixer=ClickMixer(rate)
         self.synth=Bank(soundfont,self.scheduler.channels,rate,block,quality,patches,sfizz_lib,max_sfz,preload_sf2=preload_sf2,role_seating=role_seating)
         self.flags=0
@@ -333,7 +374,8 @@ class LiveAudio:
 
     def callback_diagnostics(self):
         return dict(callback_count=self.callback_count,callback_overruns=self.callback_overruns,callback_worst=self.callback_worst,
-                    performer_touch=self.scheduler.touch.diagnostics() if getattr(self.scheduler,'touch',None) is not None else None)
+                    performer_touch=self.scheduler.touch.diagnostics() if getattr(self.scheduler,'touch',None) is not None else None,
+                    performer_pulse=self.scheduler.pulse_diagnostics() if hasattr(self.scheduler,'pulse_diagnostics') else None)
 
     def schedule_lead(self):
         # Reserve time for already queued output buffers. A scheduled drum must
@@ -360,9 +402,9 @@ class LiveAudio:
             for number,value in zip((1,11),values):
                 self.scheduler.expression(program,number,value)
 
-    def performer_control(self,observed,state,strength=None):
-        target=self.stream.time+(observed-time.monotonic())
-        self.scheduler.performer_control(target,state,strength)
+    def performer_control(self,observed,state,strength=None,prediction=None):
+        offset=self.stream.time-time.monotonic()
+        self.scheduler.performer_control(observed+offset,state,strength,prediction+offset if prediction is not None else None)
 
     def direct(self,pitch,program,velocity,duration):
         self.scheduler.note(None,duration,pitch,program,velocity)

@@ -107,7 +107,7 @@ def panel(cv,image,controller,planner,now,held,drums,last_hit,status,debug=False
 
 
 def performance_panel(cv,image,controller,planner,now,held,*,tracked,usable,arms,model_status,model_ready,
-                      trial=None,debug=False,details=(),guided=False,manual=False,japanese_font=None,performer_state=None,performer_mode=False,calibration_prompt=None,calibration_status=None,calibrated_axes=(),output_feedback=None,metronome=False):
+                      trial=None,debug=False,details=(),guided=False,manual=False,japanese_font=None,performer_state=None,performer_mode=False,calibration_prompt=None,calibration_status=None,calibrated_axes=(),output_feedback=None,metronome=False,pulse_status=None,pulse_follow=False):
     """Performer-facing HUD. Show measured control state, not invented feedback.
     Debug overlay remains available independently. No camera-image persistence."""
     import numpy as np
@@ -119,7 +119,8 @@ def performance_panel(cv,image,controller,planner,now,held,*,tracked,usable,arms
     if image.shape[1]<w:
         pad=np.full((image.shape[0],w,3),(20,22,25),dtype=np.uint8)
         x=(w-image.shape[1])//2;pad[:,x:x+image.shape[1]]=image;image=pad
-    height=208+(len(details)*19 if debug else 0)
+    extra=22 if pulse_status is not None else 0
+    height=208+extra+(len(details)*19 if debug else 0)
     ui=np.full((height,w,3),(24,25,28),dtype=np.uint8)
     white=(238,240,242);muted=(165,173,184);mint=(120,222,169);warn=(105,184,250);dim=(64,69,78)
     ja=japanese_font is not None
@@ -208,6 +209,12 @@ def performance_panel(cv,image,controller,planner,now,held,*,tracked,usable,arms
         label('Enter start   /   Q quit   /   Z details' if guided else
               'Enter start   /   V hold   /   E ending   /   X release   /   Q quit   /   Z details',18,179,.43,muted)
         label('K optional calibration / Q quit' if performer_mode and state=='STANDBY' else 'Fixed trial: transport gestures disabled' if guided else 'Keyboard transport' if manual else 'Gesture and keyboard transport',18,197,.39,muted)
+    if pulse_status is not None:
+        bpm=pulse_status.get('estimated_bpm')
+        if ja:
+            msg=('指揮追従' if pulse_follow else '打点同期')+' / '+(f'検出 {bpm:.0f} BPM' if bpm is not None else '右手で一定の拍を刻む')
+        else:msg=('Tempo follow' if pulse_follow else 'Stroke sync')+' / '+(f'{bpm:.0f} BPM detected' if bpm is not None else 'Keep a steady right-hand beat')
+        label(msg,18,219,.44,mint if bpm is not None else muted)
     if debug:
-        for i,line in enumerate(details):label(line,18,218+i*19,.40,muted)
+        for i,line in enumerate(details):label(line,18,218+extra+i*19,.40,muted)
     return np.vstack((image,ui))
