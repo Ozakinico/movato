@@ -10,6 +10,7 @@ class LiveBudget:
         self.gaps=deque(maxlen=120)
         self.previous=None
         self.inference=deque(maxlen=24)
+        self.control_submit=deque(maxlen=2048)
 
     def observe(self,now):
         if self.previous is not None:
@@ -48,6 +49,13 @@ class LiveBudget:
         reserve=max(min_seconds,floor*phrase_seconds,1.5*p95*phrase_seconds,
                     1.1*max(x[0] for x in self.inference))
         return lookahead+reserve+.12
+
+    def observe_control_submit(self,seconds):
+        if math.isfinite(seconds) and seconds>=0:self.control_submit.append(seconds*1000)
+
+    def control_telemetry(self):
+        a=sorted(self.control_submit)
+        return dict(samples=len(a),median_ms=a[len(a)//2] if a else None,p95_ms=a[math.ceil(.95*len(a))-1] if a else None)
 
     def telemetry(self):
         return dict(frame_samples=len(self.gaps),frame_p95_ms=1000*self.p95_gap,

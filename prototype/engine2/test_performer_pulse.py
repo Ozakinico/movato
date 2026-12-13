@@ -94,3 +94,35 @@ class PerformerPulseTests(unittest.TestCase):
         self.assertIn('--role-continuity',responsive)
         self.assertEqual(responsive[responsive.index('--motion')+1],'lite')
         self.assertIn('--pulse-follow',build_command(**args,conduct=True))
+
+
+    def test_control_submit_statistics_and_camera_override(self):
+        from live_budget import LiveBudget
+        from perform import build_command
+        b=LiveBudget()
+        for delay in (.01,.02,.03,.04):b.observe_control_submit(delay)
+        b.observe_control_submit(-1.)
+        b.observe_control_submit(float('nan'))
+        self.assertEqual(b.control_telemetry(),dict(samples=4,median_ms=30.,p95_ms=40.))
+        args=dict(soundfont=Path('/tmp/a.sf2'),base=Path('/tmp/take'),responsive=True)
+        cmd=build_command(**args)
+        self.assertEqual(cmd[cmd.index('--camera-height')+1],'480')
+        cmd=build_command(**args,camera_height=720)
+        self.assertEqual(cmd[cmd.index('--camera-height')+1],'720')
+
+    def test_tempo_change_preserves_committed_bar_and_rescales_next(self):
+        from live_plan import Planner
+        from live_controls import Intent
+        p=Planner(1,performer_touch=True)
+        p.begin(10.)
+        p.take(10.,Intent(bpm=108),lambda *_:())
+        current=p.current
+        req=p.request(Intent(bpm=108),forecast=True,now=11.)
+        p.complete(req,[Event(0.,.5,67,40,80)])
+        boundary=p.boundary
+        next_bar=p.take(boundary-.05,Intent(bpm=114),lambda *_:())
+        self.assertEqual(next_bar.source,'model')
+        self.assertAlmostEqual(next_bar.origin,boundary)
+        self.assertAlmostEqual(next_bar.seconds,240/114)
+        self.assertAlmostEqual(next_bar.notes[0].duration,.5*108/114)
+        self.assertAlmostEqual(current.seconds,240/108)

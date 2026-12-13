@@ -138,7 +138,9 @@ def performance_panel(cv,image,controller,planner,now,held,*,tracked,usable,arms
     source=phrase.source.upper() if phrase else 'WAITING'
     label('MOVATO',18,27,.63,white,2)
     states={'STANDBY':'待機','ARMED':'準備','COUNT_IN':'カウント','SCHEDULED':'開始直前','PERFORMING':'演奏中','FERMATA':'一時停止','ENDING':'終了準備','RELEASING':'余韻'}
-    label(f'{controller.intent.bpm} BPM   /   {states.get(state,state) if ja else state}',154,27,.56,white)
+    # The control intent can already refer to a queued next bar.
+    audible_bpm=phrase.intent.bpm if pulse_follow and phrase else controller.intent.bpm
+    label(f'{audible_bpm} BPM   /   {states.get(state,state) if ja else state}',154,27,.56,white)
     sources={'MODEL':'AI生成','BRIDGE':'つなぎ','FALLBACK':'導入・代替','WAITING':'再生待ち'}
     if not calibration_prompt:label(f'{sources.get(source,source) if ja else source}   |   AI {planner.model_phrases}',18,49,.44,mint if source=='MODEL' else muted)
     beat,phase=beat_indicator(phrase,now)

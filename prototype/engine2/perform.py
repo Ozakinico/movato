@@ -8,7 +8,7 @@ import subprocess
 import sys
 from uuid import uuid4
 
-def build_command(*,soundfont,base,guided=False,record=False,bpm=108,seed=None,language='ja',block=1024,metronome=False,no_hands=False,beat_grid=False,responsive=False,conduct=False):
+def build_command(*,soundfont,base,guided=False,record=False,bpm=108,seed=None,language='ja',block=1024,metronome=False,no_hands=False,beat_grid=False,responsive=False,conduct=False,camera_height=None):
     command=[sys.executable,'live.py','--preset','embodied-m2','--performance-ui','--ui-language',language,
              '--manual-transport','--protect-output','--bpm',str(bpm),'--block',str(block),
              '--soundfont',str(soundfont),'--log',str(base.with_name(base.name+'-perf.json'))]
@@ -16,6 +16,8 @@ def build_command(*,soundfont,base,guided=False,record=False,bpm=108,seed=None,l
     if no_hands or responsive or conduct:command+=['--no-hands']
     if responsive or conduct:command+=['--motion','lite','--stroke-sync','--role-continuity']
     if conduct:command+=['--pulse-follow']
+    height=camera_height if camera_height is not None else (480 if responsive or conduct else None)
+    if height is not None:command+=['--camera-height',str(height)]
     if beat_grid:command+=['--no-free-generated-timing']
     if guided:command+=['--guided-trial','--trial-windows','48']
     if seed is not None:command+=['--seed',str(seed)]
@@ -36,6 +38,7 @@ def main():
     p.add_argument('--bpm',type=int,default=108)
     p.add_argument('--seed',type=int)
     p.add_argument('--language',choices=('ja','en'),default='ja')
+    p.add_argument('--camera-height',type=int,choices=(480,720,1080),help='カメラ解像度（応答優先モードは480p）')
     p.add_argument('--block',type=int,choices=(256,512,1024),default=1024)
     a=p.parse_args()
     if a.guided and a.conduct:p.error('--conduct is free performance only')
@@ -49,7 +52,7 @@ def main():
     root=Path(__file__).resolve().parent
     print('演奏ログの保存先:',base,flush=True)
     args=build_command(soundfont=sf,base=base,guided=a.guided,record=a.record,bpm=a.bpm,
-                       seed=a.seed,language=a.language,block=a.block,metronome=a.metronome,no_hands=a.no_hands,beat_grid=a.beat_grid,responsive=a.responsive,conduct=a.conduct)
+                       seed=a.seed,language=a.language,block=a.block,metronome=a.metronome,no_hands=a.no_hands,beat_grid=a.beat_grid,responsive=a.responsive,conduct=a.conduct,camera_height=a.camera_height)
     result=subprocess.run(args,cwd=root)
     perf=base.with_name(base.name+'-perf.json')
     if a.guided and result.returncode==0 and perf.is_file():

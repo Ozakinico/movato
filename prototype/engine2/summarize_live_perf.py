@@ -165,6 +165,7 @@ def summarize(rows):
             short_note_fraction=sum(m['short_note_fraction']*m['notes'] for m in music)/total if total else None),
         performer_touch=last.get('performer_touch') if last else None,
         performer_pulse=last.get('performer_pulse') if last else None,
+        control_submit=last.get('control_submit') if last else None,
         pulse_observations=sum(x.get('event')=='pulse_observation' for x in rows),
         pulse_tempo_changes=sum(x.get('event')=='pulse_tempo' for x in rows),
         role_redistributed_notes=sum(x.get('render_edits',{}).get('role_redistributed',0) for x in ai_rows),
